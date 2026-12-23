@@ -143,5 +143,5 @@ Toplam maliyet **$0**, PC gerekmez, adres kalıcı.
 ## 📌 Notlar
 - Backend hâlâ frontend build'ini de servis edebilir (`server.js`); Vercel varken
   gereksiz ama zararsız.
-- Gece çip reset (`node-cron`) backend sürekli açık olduğu için çalışmaya devam eder.
+- Gece çip yenilemesi Türkiye saatiyle 00:00'da çalışır; sunucu o sırada uykudaysa uyandığında tamamlanır.
 - Admin şifresi (`admin123`) internete açıkken zayıf — deploy öncesi değiştir.

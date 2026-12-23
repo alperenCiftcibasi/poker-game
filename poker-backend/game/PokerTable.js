@@ -286,6 +286,15 @@ class PokerTable {
         }
     }
 
+    // setTimeout sarmalayıcısı: zamanlayıcı içindeki bir hata yalnız bu masayı etkiler,
+    // süreci (ve diğer masaları) düşürmez.
+    _later(fn, delay) {
+        return setTimeout(() => {
+            try { fn(); }
+            catch (error) { console.error(`[Masa ${this.id}] Zamanlayıcı hatası:`, error); }
+        }, delay);
+    }
+
     clearTurnTimer() {
         if (this.turnTimer) clearTimeout(this.turnTimer);
         this.turnTimer = null;
@@ -314,7 +323,7 @@ class PokerTable {
         const currentPlayer = this.players[this.currentTurnIndex];
         const handAtSchedule = this.handNumber;
 
-        this.turnTimer = setTimeout(() => {
+        this.turnTimer = this._later(() => {
             if (this.handNumber !== handAtSchedule) return;
             if (this.players[this.currentTurnIndex]?.id !== currentPlayer.id) return;
             // Bahis eşitse check, değilse fold
@@ -548,7 +557,7 @@ class PokerTable {
     _scheduleRunout(delay) {
         if (this.runoutTimer) clearTimeout(this.runoutTimer);
         const handAtSchedule = this.handNumber;
-        this.runoutTimer = setTimeout(() => {
+        this.runoutTimer = this._later(() => {
             this.runoutTimer = null;
             if (this.handNumber !== handAtSchedule) return;
             this.startAutoRunout();
@@ -691,6 +700,8 @@ class PokerTable {
 
     endGame(winnerNames, reason) {
         this.gameState = 'finished';
+        // Pot dağıtıldı: artık kimsenin ortada çipi yok (bakiye = kasa + yığın + totalInvested).
+        this.players.forEach(p => { p.totalInvested = 0; });
         this.winners = winnerNames;
         this.currentTurnIndex = -1;
         this.clearTurnTimer();
@@ -712,7 +723,7 @@ class PokerTable {
     // El bitiminden 15 sn sonra masayı sıfırla / yeni eli başlat
     _armResetTimer() {
         if (this.resetTimer) clearTimeout(this.resetTimer);
-        this.resetTimer = setTimeout(() => {
+        this.resetTimer = this._later(() => {
             // Chip'i bitenleri, ayrılmak isteyenleri ("Ayrıldı" dahil) ve bağlantısı
             // kopanları masadan çıkar. (left, pendingLeave'i de set eder; yine de açık tutuyoruz.)
             this.players = this.players.filter(p => !p.pendingLeave && !p.left && p.chips > 0 && !p.disconnected);
@@ -759,7 +770,7 @@ class PokerTable {
         this.turnEndTime = Date.now() + SHOW_MUCK_DURATION;
 
         const handAtSchedule = this.handNumber;
-        this.showMuckTimer = setTimeout(() => {
+        this.showMuckTimer = this._later(() => {
             this.showMuckTimer = null;
             if (this.handNumber !== handAtSchedule) return;
             if (this.gameState !== 'finished') return;

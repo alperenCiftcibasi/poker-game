@@ -136,7 +136,7 @@ Masadaki oyuncular oyun dışıyken (waiting/finished) ayar değişikliği öner
 - ✅ **Buy-in modalı**: masaya otururken ne kadar çiple oturacağını seç (slider + Min/½/Max hızlı butonlar + sayı girişi).
 - ✅ **Kasa / masa ayrımı**: buy-in kadar masaya, kalan kasada (`bankChips`) tutulur.
 - ✅ Buy-in **min/max ve bakiye sınırlarıyla** doğrulanır (istemci + sunucu).
-- ✅ **Günlük çip yenileme** (cron, her gece 00:00): çipi 3000'in altındakiler 3000'e tamamlanır.
+- ✅ **Günlük çip yenileme** (Türkiye saatiyle 00:00; sunucu uykudaysa uyanınca): çipi 3000'in altındakiler 3000'e tamamlanır, masada oturanlar dahil.
 - ✅ **Lider tablosu** (🏆): en zengin 20 oyuncu.
 - ❌ Oyun ortasında **rebuy / top-up** (masada otururken chip ekleme) yok — sadece oturarak buy-in.
 - ❌ Rake (komisyon) yok.
