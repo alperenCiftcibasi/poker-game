@@ -1,10 +1,10 @@
 const express = require('express');
 const Table = require('../models/Table');
-const User = require('../models/User');
 const verifyToken = require('../middleware/authMiddleware'); // Güvenlik görevlimiz
 const verifyAdmin = require('../middleware/adminMiddleware');
 const { buildLobbyList } = require('../game/lobbyList');
-const { activeTables } = require('../game/tableRegistry');
+const { activeTables, getTable, tableKey } = require('../game/tableRegistry');
+const { persistTable } = require('../game/bankroll');
 
 const router = express.Router();
 
@@ -61,23 +61,18 @@ router.delete('/:id', verifyAdmin, async (req, res) => {
             return res.status(404).json({ message: 'Masa bulunamadı.' });
         }
 
-        // activeTables anahtarı string de olabilir (URL'den gelmiş olabilir); ikisini de dene.
-        const live = activeTables.get(tableId) || activeTables.get(String(tableId));
+        // 1) Önce DB'den sil: masa artık yeniden belleğe yüklenemez, yarım silme oluşmaz.
+        await dbTable.destroy();
+
+        const live = getTable(tableId);
         const io = req.app.get('io');
 
         if (live) {
-            // 1) Oturan oyuncuların çiplerini kasalarına iade et (para kaybı olmasın).
-            //    İade masanın para birimi sütununa yapılır (turnuva masası → tournamentChips).
-            const refundCol = dbTable.type === 'tournament' ? 'tournamentChips' : 'chips';
-            await Promise.all(live.players.map(player =>
-                User.update(
-                    { [refundCol]: (player.bankChips || 0) + player.chips },
-                    { where: { id: player.id } }
-                )
-            ));
-
-            // 2) Tüm zamanlayıcıları temizle (hayalet güncelleme / sızıntı olmasın).
+            // 2) Oyunu durdur ve kayıttan düş (iade sürerken el ilerlemesin), sonra oturanların
+            //    çiplerini iade et. Süren elde pottaki yatırımlar da sahiplerine döner.
             live.destroy();
+            activeTables.delete(tableKey(tableId));
+            await persistTable(live);
 
             // 3) Masadakilere haber ver → istemci lobiye yönlensin, sonra odayı boşalt.
             if (io) {
@@ -87,13 +82,7 @@ router.delete('/:id', verifyAdmin, async (req, res) => {
                 });
                 io.socketsLeave(`table_${tableId}`);
             }
-
-            activeTables.delete(tableId);
-            activeTables.delete(String(tableId));
         }
-
-        // 4) Masayı veritabanından sil.
-        await dbTable.destroy();
 
         res.status(200).json({ message: 'Masa silindi.' });
     } catch (error) {

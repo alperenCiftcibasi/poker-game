@@ -17,7 +17,8 @@ const sequelize = DATABASE_URL
     })
     : new Sequelize({
         dialect: 'sqlite',
-        storage: path.join(__dirname, '../poker-database.sqlite'),
+        // SQLITE_PATH: gerçek veriye dokunmadan denemek için farklı bir dosya
+        storage: process.env.SQLITE_PATH || path.join(__dirname, '../poker-database.sqlite'),
         logging: false // Terminali kalabalıklaştırmaması için logları kapattık
     });
 

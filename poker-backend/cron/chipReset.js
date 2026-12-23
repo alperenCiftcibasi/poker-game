@@ -1,25 +1,54 @@
 const cron = require('node-cron');
 const { Op } = require('sequelize');
 const User = require('../models/User');
+const SystemState = require('../models/SystemState');
+const { activeTables } = require('../game/tableRegistry');
+const { topUpTo } = require('../game/bankroll');
+
+const MIN_CHIPS = 3000;
+const TIMEZONE = 'Europe/Istanbul';
+const LAST_REFILL_KEY = 'lastChipRefillDay';
+
+// Türkiye saatine göre gün: "2026-12-23"
+const dayKey = (date) => new Intl.DateTimeFormat('en-CA', {
+    timeZone: TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit'
+}).format(date);
+
+let running = false;
+
+// Bugünün yenilemesi yapılmadıysa yapar. Son yapılan gün DB'de tutulur; sunucu gece yarısı
+// uykudaysa (Render free) uyandığında kaçırdığı yenilemeyi tamamlar, günde birden fazla yapmaz.
+async function runDailyRefill(now = new Date()) {
+    if (running) return false;
+    running = true;
+    try {
+        const today = dayKey(now);
+        const last = await SystemState.findByPk(LAST_REFILL_KEY);
+        if (last && last.value === today) return false;
+
+        // Masada oturanların güncel bakiyesi bellekte; DB'deki değerleri eski olabilir → onları da kontrol et.
+        const low = await User.findAll({ attributes: ['id'], where: { chips: { [Op.lt]: MIN_CHIPS } } });
+        const ids = new Set(low.map(u => u.id));
+        for (const table of activeTables.values()) table.players.forEach(p => ids.add(p.id));
+
+        let count = 0;
+        for (const id of ids) {
+            if (await topUpTo(id, 'chips', MIN_CHIPS) > 0) count++;
+        }
+        await SystemState.upsert({ key: LAST_REFILL_KEY, value: today });
+        console.log(`✅ Günlük çip yenileme (${today}): ${count} oyuncu ${MIN_CHIPS} çipe tamamlandı.`);
+        return true;
+    } finally {
+        running = false;
+    }
+}
 
 const startCronJobs = () => {
-    // '0 0 * * *' -> Her gece saat 00:00'da çalışır
-    cron.schedule('0 0 * * *', async () => {
-        console.log('⏰ Gece 00:00 - Çip kontrolü ve yenileme işlemi başlatılıyor...');
-        try {
-            const [updatedRows] = await User.update(
-                { chips: 3000 },
-                { 
-                    where: { 
-                        chips: { [Op.lt]: 3000 } // Sadece çipi 3000'den az olanlar
-                    } 
-                }
-            );
-            console.log(`✅ Çip yenileme tamamlandı. Çipi 3000'e tamamlanan oyuncu sayısı: ${updatedRows}`);
-        } catch (error) {
-            console.error('❌ Çip yenileme sırasında hata oluştu:', error);
-        }
-    });
+    const run = () => runDailyRefill().catch(error => console.error('❌ Çip yenileme hatası:', error));
+    run(); // açılışta: uykuda kaçırılan gece yenilemesi
+    // Saat başı kontrol: 00:00'da yenileme yapılır; o an DB'ye ulaşılamazsa sonraki saat tekrar denenir.
+    cron.schedule('0 * * * *', run, { timezone: TIMEZONE });
 };
 
 module.exports = startCronJobs;
+module.exports.runDailyRefill = runDailyRefill;
