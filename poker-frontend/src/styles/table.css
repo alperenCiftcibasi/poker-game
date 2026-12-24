@@ -44,6 +44,16 @@
 }
 .pk-table-head .state { color: var(--pk-gold); font-weight: bold; text-transform: uppercase; letter-spacing: 1px; }
 
+/* ============ Sit & Go bilgi şeridi ============ */
+.pk-tour {
+  background: #1f2b38; border: 1px solid #8e6b1f; border-radius: 10px;
+  padding: 8px 12px; margin-bottom: 8px; color: #cdd8e0; font-size: 13px;
+}
+.pk-tour-row, .pk-tour-last { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline; }
+.pk-tour strong, .pk-tour b { color: var(--pk-gold); }
+.pk-tour-last { margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,0.1); }
+.pk-tour-notice { margin-top: 6px; color: #fff; font-weight: bold; font-size: 15px; }
+
 /* ============ Oval masa (stage + felt) ============ */
 .pk-table-stage {
   position: relative;
@@ -179,6 +189,7 @@
 .pk-seat-status.off { color: #95a5a6; }
 .pk-seat-status.leave { color: #e67e22; }
 .pk-seat-status.waiting { color: #3498db; }
+.pk-seat-status.sitout { color: #d7b98e; }
 .pk-seat-timer { font-size: 11px; color: var(--pk-green); font-weight: bold; }
 .pk-seat-timer.danger { color: var(--pk-red); }
 
@@ -289,6 +300,9 @@
 .pk-ctrl-btn.leave { background: #c0392b; }
 .pk-ctrl-btn.pending { background: #d35400; box-shadow: 0 0 10px #e67e22; }
 .pk-ctrl-btn.start { background: #2980b9; }
+.pk-ctrl-btn.topup { background: #b7791f; }
+.pk-ctrl-btn.topup.urgent { background: #27ae60; box-shadow: 0 0 10px rgba(46,204,113,0.6); }
+.pk-ctrl-btn.sitout { background: #5d4e60; }
 .pk-ctrl-btn.settings { background: #8e44ad; }
 .pk-ctrl-btn.lobby { background: #34495e; }
 .pk-ctrl-btn.log { background: #16613f; }

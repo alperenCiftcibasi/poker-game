@@ -22,6 +22,10 @@ async function buildLobbyList() {
             maxBuyIn: t.maxBuyIn,
             maxPlayers: t.maxPlayers,
             type: t.type || 'normal',
+            format: t.format || 'cash',
+            startingStack: t.startingStack,
+            levelMinutes: t.levelMinutes,
+            tournamentStatus: t.format === 'sitgo' ? (live?.tournamentStatus || 'registering') : null,
             playerCount: live ? live.players.length : 0,
             queueCount: live && Array.isArray(live.joinQueue) ? live.joinQueue.length : 0,
             gameState: live ? live.gameState : 'waiting'

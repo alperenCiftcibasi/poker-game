@@ -4,6 +4,7 @@ const User = require('../models/User');
 const SystemState = require('../models/SystemState');
 const { activeTables } = require('../game/tableRegistry');
 const { topUpTo } = require('../game/bankroll');
+const { pruneHands } = require('../game/handHistory');
 
 const MIN_CHIPS = 3000;
 const TIMEZONE = 'Europe/Istanbul';
@@ -44,7 +45,14 @@ async function runDailyRefill(now = new Date()) {
 }
 
 const startCronJobs = () => {
-    const run = () => runDailyRefill().catch(error => console.error('❌ Çip yenileme hatası:', error));
+    const run = async () => {
+        try {
+            const isNewDay = await runDailyRefill();
+            if (isNewDay) await pruneHands(); // eski el ayrıntılarını günde bir temizle
+        } catch (error) {
+            console.error('❌ Günlük bakım hatası:', error);
+        }
+    };
     run(); // açılışta: uykuda kaçırılan gece yenilemesi
     // Saat başı kontrol: 00:00'da yenileme yapılır; o an DB'ye ulaşılamazsa sonraki saat tekrar denenir.
     cron.schedule('0 * * * *', run, { timezone: TIMEZONE });

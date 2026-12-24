@@ -11,8 +11,10 @@ import AdminPanel from './components/AdminPanel';
 import BuyInModal from './components/BuyInModal';
 import AccountModal from './components/AccountModal';
 import TreatModal from './components/TreatModal';
+import HistoryModal from './components/HistoryModal';
 import { TREATS } from './treats';
 import Avatar from './components/Avatar';
+import { chipIcon, stackIcon } from './utils/currency';
 import { SERVER_URL } from './config';
 import { playSound, isMuted, toggleMute } from './utils/sounds';
 
@@ -42,12 +44,18 @@ function App() {
   const [tournamentLeaderboardData, setTournamentLeaderboardData] = useState(null);
   const [showAdminPanel, setShowAdminPanel] = useState(false);
   const [showAccount, setShowAccount] = useState(false);
+  const [showHistory, setShowHistory] = useState(false); // 📊 istatistik + el geçmişi
   // Profil fotoğrafı önbellek-kırma sürümü: değişince kendi avatarımız her yerde tazelenir.
   const [avatarVersion, setAvatarVersion] = useState(() => Number(localStorage.getItem('poker_avatar_v')) || 1);
   const [activeProposal, setActiveProposal] = useState(null);
   const [voteResult, setVoteResult] = useState(null);
   const [showBuyInModal, setShowBuyInModal] = useState(false);
   const [buyInBank, setBuyInBank] = useState(null); // null = bakiye yükleniyor
+  // Yalnız bize gelen koltuk bilgisi: kasadaki çip + el sonunu bekleyen çip eklemesi
+  const [seatInfo, setSeatInfo] = useState(null);
+  // Çip ekleme modalı; sınırlar açılış anında sabitlenir ki seçim yaparken değer kaymasın
+  const [topUpInfo, setTopUpInfo] = useState(null); // { bank, settings }
+  const [tournamentNotice, setTournamentNotice] = useState(''); // 🏆 "3. oldunuz" gibi kısa bildirim
   const [gameLog, setGameLog] = useState([]); // Faz 4.4: aksiyon/olay logu
   const [chatMessages, setChatMessages] = useState([]); // Masaya özel yazılı sohbet
   const [teaAnims, setTeaAnims] = useState([]); // 🍵 Uçan çay animasyonları (geçici, kendini temizler)
@@ -185,11 +193,14 @@ function App() {
         boardLenRef.current = boardLen;
 
         // Kazananı loga bir kez ekle (yeni elde ref sıfırlanır)
-        if (state.gameState === 'finished' && state.winners && state.winners.length) {
-          const key = state.winners.join(',');
+        if (state.gameState === 'finished' && state.results && state.results.length) {
+          const key = String(state.handNumber);
           if (winnerKeyRef.current !== key) {
             winnerKeyRef.current = key;
-            addLog('winner', `🏆 Kazanan: ${state.winners.join(', ')}`);
+            const icon = stackIcon(state);
+            // Log en yeniyi üste koyar; en büyük kazanç üstte kalsın diye tersten ekle
+            [...state.results].reverse().forEach(r =>
+              addLog('winner', `🏆 ${r.username} ${r.amount} ${icon} kazandı${r.hand ? ` — ${r.hand}` : ''}`));
             playSound('win');
           }
         } else if (state.gameState === 'pre-flop') {
@@ -205,7 +216,30 @@ function App() {
         if (myTurn && !wasMyTurnRef.current) playSound('turn');
         wasMyTurnRef.current = !!myTurn;
       });
-      newSocket.on('receiveCards', (data) => { setMyCards(data.cards); setMyComboCards([]); playSound('deal'); });
+      newSocket.on('seatInfo', setSeatInfo);
+      // 🏆 Sit & Go olayları: log satırı, kendimle ilgiliyse masada bildirim
+      newSocket.on('tournamentEvent', (e) => {
+        const notify = (text) => {
+          setTournamentNotice(text);
+          setTimeout(() => setTournamentNotice(prev => (prev === text ? '' : prev)), 10000);
+        };
+        const prizeNote = e.prize > 0 ? ' Ödülünüz turnuva bitince hesabınıza geçer.' : '';
+        if (e.type === 'started') {
+          setTournamentNotice('');
+          addLog('winner', `🏆 Turnuva başladı! Ödül havuzu: ${e.prizePool}`);
+        } else if (e.type === 'level') {
+          addLog('info', `⬆️ Seviye ${e.level}: blindlar ${e.smallBlind}/${e.bigBlind}`);
+        } else if (e.type === 'eliminated') {
+          addLog('info', `❌ ${e.username} elendi (${e.place}.)`);
+          if (e.id === myIdRef.current) notify(`Turnuvayı ${e.place}. sırada bitirdiniz.${prizeNote}`);
+        } else if (e.type === 'finished') {
+          const winner = e.places.find(x => x.place === 1);
+          addLog('winner', `🏆 Turnuvayı ${winner.username} kazandı! (+${winner.prize})`);
+          if (winner.id === myIdRef.current) notify(`🎉 Tebrikler, turnuvayı kazandınız! +${winner.prize}`);
+          playSound('win');
+        }
+      });
+      newSocket.on('receiveCards', (data) => { setMyCards(data.cards); setMyComboCards([]); if (data.cards?.length) playSound('deal'); });
       newSocket.on('handRankUpdate', (data) => { setMyHandRank(data.rank); setMyComboCards(data.comboCards || []); });
       newSocket.on('actionBroadcast', (data) => {
         addLog('action', formatAction(data.username, data.action, data.amount));
@@ -298,6 +332,9 @@ function App() {
     } else if (!location.pathname.startsWith('/table/')) {
       // Masadan ayrılınca state'leri temizle (ama oyuncuyu masadan çıkarma)
       setTableState(null);
+      setSeatInfo(null);
+      setTopUpInfo(null);
+      setTournamentNotice('');
       setMyCards([]);
       setMyHandRank('');
       setMyComboCards([]);
@@ -338,7 +375,9 @@ function App() {
   };
 
   const handleLogout = () => {
-    if (socket && tableState) socket.emit('leaveTable', tableState.id);
+    if (!confirmForfeit()) return;
+    const me = tableState?.players?.find(p => p.id === user?.id);
+    if (socket && me && !me.pendingLeave) socket.emit('leaveTable', tableState.id);
     localStorage.removeItem('poker_token');
     localStorage.removeItem('poker_user');
     setToken('');
@@ -386,6 +425,15 @@ function App() {
   // Masaya oturmadan önce buy-in modalını aç ve taze bakiyeyi getir
   const handleOpenBuyIn = async () => {
     if (!socket || !tableState) return;
+    if (tableState.tournament) {
+      // Sit & Go: giriş sabit, miktar seçilmez
+      const { entryFee } = tableState.tournament;
+      const icon = chipIcon(tableState.settings?.type);
+      if (window.confirm(`Turnuvaya kaydolmak istiyor musunuz?\n\nGiriş ücreti ${entryFee} ${icon}, turnuva başlarken hesabınızdan düşülür. O zamana kadar kaydınızı ücretsiz iptal edebilirsiniz.`)) {
+        socket.emit('joinTable', { tableId: tableState.id });
+      }
+      return;
+    }
     setShowBuyInModal(true);
     setBuyInBank(null);
     try {
@@ -411,8 +459,41 @@ function App() {
     setShowBuyInModal(false);
   };
 
+  // ➕ Otururken kasadan çip ekleme: sınırlar sunucudaki topUp kontrolüyle aynı
+  const handleOpenTopUp = () => {
+    const me = tableState?.players?.find(p => p.id === user?.id);
+    if (!me || !seatInfo) return;
+    const { settings } = tableState;
+    const max = settings.maxBuyIn > 0 ? settings.maxBuyIn - me.chips : 0; // 0 = sınırsız
+    if (settings.maxBuyIn > 0 && max <= 0) {
+      alert(`Masadaki çipiniz zaten üst sınırda (${settings.maxBuyIn}).`);
+      return;
+    }
+    setTopUpInfo({
+      bank: seatInfo.bankChips,
+      settings: { ...settings, minBuyIn: me.chips === 0 ? settings.minBuyIn : 0, maxBuyIn: max }
+    });
+  };
+
+  const handleTopUp = (amount) => {
+    if (socket && tableState) socket.emit('topUp', { tableId: tableState.id, amount });
+    setTopUpInfo(null);
+  };
+
+  const handleSitOut = (sitOut) => {
+    if (socket && tableState) socket.emit('setSitOut', { tableId: tableState.id, sitOut });
+  };
+
+  // Süren turnuvadan çıkmak elenmek demektir; yanlışlıkla olmasın diye onay iste.
+  // Oyunda değilsek veya zaten çekiliyorsak sormadan true döner.
+  const confirmForfeit = () => {
+    const me = tableState?.players?.find(p => p.id === user?.id);
+    if (tableState?.tournament?.status !== 'running' || !me || me.pendingLeave) return true;
+    return window.confirm('Turnuvadan çekilirseniz bu elin sonunda elenirsiniz ve giriş ücreti iade edilmez. Çekilmek istiyor musunuz?');
+  };
+
   const handleLeaveTable = () => {
-    if (socket && tableState) {
+    if (socket && tableState && confirmForfeit()) {
       socket.emit('leaveTable', tableState.id);
     }
   };
@@ -420,6 +501,7 @@ function App() {
   // Lobiye dönüş: oturuyorsak masadan da kalk (el ortasındaysa sunucu "el bitince
   // ayrıl" olarak işler). pendingLeave zaten açıksa tekrar emit etme — toggle kapatır.
   const handleGoToLobby = () => {
+    if (!confirmForfeit()) return;
     if (socket && tableState) {
       const me = tableState.players?.find(p => p.id === user?.id);
       if (me && !me.pendingLeave) socket.emit('leaveTable', tableState.id);
@@ -552,20 +634,7 @@ function App() {
         </div>
       )}
       {token && (
-        <>
-          <button onClick={handleOpenLeaderboard} className="leaderboard-button" title="Lider Tablosu">
-            🏆
-          </button>
-          <button onClick={handleOpenTournamentLeaderboard} className="tournament-leaderboard-button" title="Turnuva Lider Tablosu">
-            🏅
-          </button>
-          <button
-            onClick={() => setMuted(toggleMute())}
-            className="sound-button"
-            title={muted ? 'Sesi Aç' : 'Sesi Kapat'}
-          >
-            {muted ? '🔇' : '🔊'}
-          </button>
+        <div className="top-bar">
           <button
             onClick={() => setShowAccount(true)}
             className="account-button"
@@ -581,13 +650,29 @@ function App() {
               />
             ) : '👤'}
           </button>
+          <button
+            onClick={() => setMuted(toggleMute())}
+            className="sound-button"
+            title={muted ? 'Sesi Aç' : 'Sesi Kapat'}
+          >
+            {muted ? '🔇' : '🔊'}
+          </button>
+          <button onClick={() => setShowHistory(true)} className="history-button" title="İstatistik ve El Geçmişi">
+            📊
+          </button>
           {user?.isAdmin && (
             <button onClick={handleOpenAdminPanel} className="admin-button" title="Admin Paneli">
               ⚙️
             </button>
           )}
+          <button onClick={handleOpenTournamentLeaderboard} className="tournament-leaderboard-button" title="Turnuva Lider Tablosu">
+            🏅
+          </button>
+          <button onClick={handleOpenLeaderboard} className="leaderboard-button" title="Lider Tablosu">
+            🏆
+          </button>
           <button onClick={handleLogout} className="logout-button">Çıkış Yap</button>
-        </>
+        </div>
       )}
       
       <LeaderboardModal
@@ -620,6 +705,18 @@ function App() {
         tableName={tableState ? `Masa #${tableState.id}` : ''}
       />
 
+      <BuyInModal
+        show={!!topUpInfo && !!tableState}
+        onClose={() => setTopUpInfo(null)}
+        onConfirm={handleTopUp}
+        bank={topUpInfo?.bank}
+        settings={topUpInfo?.settings}
+        title="➕ Çip Ekle"
+        confirmLabel="Ekle"
+        insufficientText="Çip eklemek için kasanız yeterli değil."
+        note="Elin içindeyseniz çipler el bitince masaya gelir."
+      />
+
       <AccountModal
         show={showAccount}
         onClose={() => setShowAccount(false)}
@@ -628,6 +725,12 @@ function App() {
         onAccountUpdated={handleAccountUpdated}
         onAvatarUpdated={handleAvatarUpdated}
         avatarVersion={avatarVersion}
+      />
+
+      <HistoryModal
+        show={showHistory}
+        onClose={() => setShowHistory(false)}
+        token={token}
       />
 
       <TreatModal
@@ -652,6 +755,11 @@ function App() {
                 onStartGame={handleStartGame}
                 onSit={handleOpenBuyIn}
                 onLeave={handleLeaveTable}
+                seatInfo={seatInfo}
+                tournamentNotice={tournamentNotice}
+                onOpenTopUp={handleOpenTopUp}
+                onCancelTopUp={() => handleTopUp(0)}
+                onSitOut={handleSitOut}
                 onGoLobby={handleGoToLobby}
                 onRevealCards={handleRevealCards}
                 onShowMuckDecision={handleShowMuckDecision}

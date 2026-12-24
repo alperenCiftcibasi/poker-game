@@ -18,7 +18,7 @@ const SUIT_ICONS = { hearts: '♥', diamonds: '♦', clubs: '♣', spades: '♠'
 
 // Masanın üstündeki tüm bilgi/olay banner'ları (kazanan, ayrılma, kart açma, oylama, oylama sonucu)
 function HandBanners({
-  gameState, winners, isPendingLeave, revealMessages,
+  gameState, winners, results = [], chipIcon = '🍪', isPendingLeave, revealMessages,
   activeProposal, amISitting, myInfo, players, voteResult, onVote, settingLabels
 }) {
   const hasVoted = activeProposal && activeProposal.votes && activeProposal.votes[myInfo?.id];
@@ -28,7 +28,14 @@ function HandBanners({
   return (
     <div className="pk-banners">
       {gameState === 'finished' && winners.length > 0 && (
-        <div className="pk-banner winner">🏆 Kazanan: {winners.join(', ')}</div>
+        <div className="pk-banner winner">
+          {results.length === 0 ? `🏆 Kazanan: ${winners.join(', ')}` : results.map(r => (
+            <div key={r.id}>
+              🏆 {r.username} {r.amount} {chipIcon} kazandı
+              {r.hand && <span className="pk-winner-hand"> · {r.hand}</span>}
+            </div>
+          ))}
+        </div>
       )}
 
       {isPendingLeave && gameState !== 'finished' && (
@@ -81,7 +88,7 @@ function HandBanners({
       {voteResult && (
         <div className={`pk-banner vote-result ${voteResult.passed ? 'passed' : 'rejected'}`}>
           {voteResult.passed
-            ? `✅ Oylama kabul edildi! ${settingLabels[voteResult.setting] || voteResult.setting}: ${fmt(voteResult.setting, voteResult.newValue)}`
+            ? `✅ Oylama kabul edildi! ${settingLabels[voteResult.setting] || voteResult.setting}: ${fmt(voteResult.setting, voteResult.newValue)}${voteResult.deferred ? ' (sıradaki elde geçerli)' : ''}`
             : voteResult.cancelled
               ? '⚪ Oylama iptal edildi.'
               : `❌ Oylama reddedildi. ${settingLabels[voteResult.setting] || voteResult.setting} değişmedi.`}

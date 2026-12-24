@@ -4,7 +4,12 @@ import { SERVER_URL } from '../config';
 import { chipIcon } from '../utils/currency';
 
 // Oyun durumunu Türkçe rozet metnine çevir
-function stateBadge(gameState) {
+function stateBadge(gameState, tournamentStatus) {
+  if (tournamentStatus) {
+    return tournamentStatus === 'registering'
+      ? { label: 'Kayıt açık', className: 'lobby-badge open' }
+      : { label: 'Turnuva sürüyor', className: 'lobby-badge playing' };
+  }
   if (gameState === 'waiting' || gameState === 'finished') {
     return { label: 'Bekliyor', className: 'lobby-badge waiting' };
   }
@@ -18,7 +23,11 @@ const EMPTY_FORM = {
   bigBlind: 20,
   minBuyIn: 400,
   maxBuyIn: 2000,
-  type: 'normal' // 'normal' | 'tournament'
+  type: 'normal', // 'normal' | 'tournament'
+  format: 'cash', // 'cash' | 'sitgo'
+  entryFee: 500,
+  startingStack: 1500,
+  levelMinutes: 5
 };
 
 function LobbyPage({ socket, isConnected, token, user }) {
@@ -70,7 +79,8 @@ function LobbyPage({ socket, isConnected, token, user }) {
     const maxB = Number(form.maxBuyIn);
     if (!form.name.trim()) return alert('Masa adı gerekli.');
     if (sb >= bb) return alert('Small Blind, Big Blind\'dan küçük olmalı.');
-    if (maxB > 0 && minB > maxB) return alert('Minimum giriş, maksimum girişten büyük olamaz.');
+    const isSitGo = form.format === 'sitgo';
+    if (!isSitGo && maxB > 0 && minB > maxB) return alert('Minimum giriş, maksimum girişten büyük olamaz.');
 
     setCreating(true);
     try {
@@ -87,7 +97,13 @@ function LobbyPage({ socket, isConnected, token, user }) {
           bigBlind: bb,
           minBuyIn: minB,
           maxBuyIn: maxB,
-          type: form.type
+          type: form.type,
+          ...(isSitGo ? {
+            format: 'sitgo',
+            entryFee: Number(form.entryFee),
+            startingStack: Number(form.startingStack),
+            levelMinutes: Number(form.levelMinutes)
+          } : {})
         })
       });
       const data = await res.json();
@@ -110,7 +126,7 @@ function LobbyPage({ socket, isConnected, token, user }) {
     const ok = window.confirm(
       `"${table.name}" masasını silmek istediğine emin misin?` +
       (table.playerCount > 0
-        ? `\n\nMasada ${table.playerCount} oyuncu var; çipleri kasalarına iade edilecek ve lobiye atılacaklar.`
+        ? `\n\nMasada ${table.playerCount} oyuncu var; ${table.format === 'sitgo' ? 'turnuva iptal olur, giriş ücretleri iade edilir' : 'çipleri kasalarına iade edilecek'} ve lobiye atılacaklar.`
         : '')
     );
     if (!ok) return;
@@ -170,37 +186,64 @@ function LobbyPage({ socket, isConnected, token, user }) {
               </select>
             </label>
             <label>
-              Masa Türü
+              Oyun Şekli
+              <select value={form.format} onChange={e => handleFormChange('format', e.target.value)}>
+                <option value="cash">♠️ Serbest oyun</option>
+                <option value="sitgo">🏆 Sit &amp; Go (elemeli)</option>
+              </select>
+            </label>
+            <label>
+              Çip Türü
               <select value={form.type} onChange={e => handleFormChange('type', e.target.value)}>
-                <option value="normal">🍪 Normal (oyun çipi)</option>
-                <option value="tournament">💎 Turnuva (turnuva çipi)</option>
+                <option value="normal">🍪 Normal çip</option>
+                <option value="tournament">💎 Turnuva çipi</option>
               </select>
             </label>
           </div>
           <div className="form-row">
             <label>
-              Small Blind
+              {form.format === 'sitgo' ? 'İlk Small Blind' : 'Small Blind'}
               <input type="number" min="1" value={form.smallBlind}
                 onChange={e => handleFormChange('smallBlind', e.target.value)} required />
             </label>
             <label>
-              Big Blind
+              {form.format === 'sitgo' ? 'İlk Big Blind' : 'Big Blind'}
               <input type="number" min="2" value={form.bigBlind}
                 onChange={e => handleFormChange('bigBlind', e.target.value)} required />
             </label>
           </div>
-          <div className="form-row">
-            <label>
-              Min Giriş (Buy-in)
-              <input type="number" min="1" value={form.minBuyIn}
-                onChange={e => handleFormChange('minBuyIn', e.target.value)} required />
-            </label>
-            <label>
-              Maks Giriş (0 = sınırsız)
-              <input type="number" min="0" value={form.maxBuyIn}
-                onChange={e => handleFormChange('maxBuyIn', e.target.value)} required />
-            </label>
-          </div>
+          {form.format === 'sitgo' ? (
+            <div className="form-row">
+              <label>
+                Giriş Ücreti
+                <input type="number" min="1" value={form.entryFee}
+                  onChange={e => handleFormChange('entryFee', e.target.value)} required />
+              </label>
+              <label>
+                Başlangıç Fişi
+                <input type="number" min={Number(form.bigBlind) * 10 || 20} value={form.startingStack}
+                  onChange={e => handleFormChange('startingStack', e.target.value)} required />
+              </label>
+              <label>
+                Blind Artışı (dakika)
+                <input type="number" min="1" max="60" value={form.levelMinutes}
+                  onChange={e => handleFormChange('levelMinutes', e.target.value)} required />
+              </label>
+            </div>
+          ) : (
+            <div className="form-row">
+              <label>
+                Min Giriş (Buy-in)
+                <input type="number" min="1" value={form.minBuyIn}
+                  onChange={e => handleFormChange('minBuyIn', e.target.value)} required />
+              </label>
+              <label>
+                Maks Giriş (0 = sınırsız)
+                <input type="number" min="0" value={form.maxBuyIn}
+                  onChange={e => handleFormChange('maxBuyIn', e.target.value)} required />
+              </label>
+            </div>
+          )}
           <button type="submit" className="lobby-submit-btn" disabled={creating}>
             {creating ? 'Oluşturuluyor…' : 'Masayı Oluştur'}
           </button>
@@ -217,7 +260,8 @@ function LobbyPage({ socket, isConnected, token, user }) {
       ) : (
         <div className="lobby-grid">
           {tables.map(t => {
-            const badge = stateBadge(t.gameState);
+            const badge = stateBadge(t.gameState, t.tournamentStatus);
+            const isSitGo = t.format === 'sitgo';
             const full = t.playerCount >= t.maxPlayers;
             const isTournament = t.type === 'tournament';
             const icon = chipIcon(t.type);
@@ -226,13 +270,21 @@ function LobbyPage({ socket, isConnected, token, user }) {
                 <div className="lobby-card-top">
                   <h3>{t.name}</h3>
                   <div className="lobby-card-badges">
-                    {isTournament && <span className="lobby-badge tournament">💎 Turnuva</span>}
+                    {isSitGo && <span className="lobby-badge sitgo">🏆 Sit &amp; Go</span>}
+                    {isTournament && <span className="lobby-badge tournament">💎 Turnuva çipi</span>}
                     <span className={badge.className}>{badge.label}</span>
                   </div>
                 </div>
                 <div className="lobby-card-info">
                   <div><span className="k">Blindlar</span><span className="v">{t.smallBlind} / {t.bigBlind}</span></div>
-                  <div><span className="k">Buy-in</span><span className="v">{t.minBuyIn} - {t.maxBuyIn > 0 ? t.maxBuyIn : '∞'} {icon}</span></div>
+                  {isSitGo ? (
+                    <>
+                      <div><span className="k">Giriş ücreti</span><span className="v">{t.minBuyIn} {icon}</span></div>
+                      <div><span className="k">Başlangıç fişi</span><span className="v">{t.startingStack} 🪙 · {t.levelMinutes} dk seviye</span></div>
+                    </>
+                  ) : (
+                    <div><span className="k">Buy-in</span><span className="v">{t.minBuyIn} - {t.maxBuyIn > 0 ? t.maxBuyIn : '∞'} {icon}</span></div>
+                  )}
                   <div><span className="k">Oyuncu</span><span className="v">{t.playerCount} / {t.maxPlayers}{t.queueCount > 0 ? ` (+${t.queueCount} sırada)` : ''}</span></div>
                 </div>
                 <div className="lobby-card-actions">
@@ -241,7 +293,9 @@ function LobbyPage({ socket, isConnected, token, user }) {
                     onClick={() => goToTable(t.id)}
                     disabled={!isConnected}
                   >
-                    {!isConnected ? 'Bağlanılıyor…' : full ? 'İzle' : 'Otur / İzle'}
+                    {!isConnected ? 'Bağlanılıyor…' : isSitGo
+                      ? (t.tournamentStatus === 'registering' ? 'Kaydol / İzle' : 'İzle')
+                      : full ? 'İzle' : 'Otur / İzle'}
                   </button>
                   {user?.isAdmin && (
                     <button
@@ -292,6 +346,8 @@ const styles = `
   .lobby-card-top h3 { margin: 0; color: #ecf0f1; font-size: 18px; }
   .lobby-badge { padding: 3px 10px; border-radius: 12px; font-size: 11px; font-weight: bold; color: #fff; }
   .lobby-badge.waiting { background: #7f8c8d; }
+  .lobby-badge.open { background: #2980b9; }
+  .lobby-badge.sitgo { background: #b7791f; }
   .lobby-badge.playing { background: #27ae60; }
   .lobby-badge.tournament { background: linear-gradient(135deg, #8e44ad 0%, #5b2c83 100%); }
   .lobby-card-badges { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }

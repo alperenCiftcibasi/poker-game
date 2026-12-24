@@ -8,6 +8,7 @@
 @keyframes pk-slide-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: translateY(0); } }
 
 .pk-banner.winner { background: linear-gradient(135deg, #8e44ad, #6c3483); font-weight: bold; font-size: 18px; text-align: center; }
+.pk-winner-hand { font-weight: normal; font-size: 15px; opacity: 0.9; }
 .pk-banner.alert { background: #e67e22; animation: pk-pulse 2s infinite; }
 .pk-banner.reveal { background: linear-gradient(135deg, #e74c3c, #c0392b); }
 

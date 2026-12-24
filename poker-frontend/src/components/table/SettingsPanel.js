@@ -22,6 +22,7 @@ function SettingsPanel({ settings, settingLabels, onProposeSettingChange, onClos
             <span className="k">{label}</span>
             <span className="v">
               {key === 'turnTimerDuration' ? `${(settings[key] || 0) / 1000}s` : (settings[key] ?? '-')}
+              {settings.pending?.[key] != null && ` → ${settings.pending[key]} (sıradaki el)`}
             </span>
           </div>
         ))}

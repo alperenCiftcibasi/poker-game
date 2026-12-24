@@ -101,9 +101,9 @@ test('Buton her elde döner (otomatik yeni el dahil)', (t) => {
     assert.strictEqual(table.gameState, 'finished');
 
     // Göster/gösterme penceresi (tek pencere, herkese aynı anda): kimse basmaz → süre dolar
-    t.mock.timers.tick(12000);
-    // 15sn sonra otomatik yeni el: buton bir sonraki oyuncuya geçmeli
-    t.mock.timers.tick(15000);
+    t.mock.timers.tick(PokerTable.SHOW_MUCK_DURATION);
+    // bekleme bitince otomatik yeni el: buton bir sonraki oyuncuya geçmeli
+    t.mock.timers.tick(PokerTable.NEXT_HAND_DELAY);
     assert.strictEqual(table.gameState, 'pre-flop');
     assert.strictEqual(table.dealerIndex, 1);
     assert.strictEqual(table.dealerId, 2);
@@ -117,8 +117,8 @@ test('Dealer ayrılırsa buton uygun oyuncuya geçer', (t) => {
     table.startGame();
     table.handleAction(1, 'fold');
     table.handleAction(2, 'fold');
-    t.mock.timers.tick(12000); // göster/gösterme penceresi (tek pencere)
-    t.mock.timers.tick(15000); // el 2: dealer p2
+    t.mock.timers.tick(PokerTable.SHOW_MUCK_DURATION); // göster/gösterme penceresi (tek pencere)
+    t.mock.timers.tick(PokerTable.NEXT_HAND_DELAY); // el 2: dealer p2
 
     table.handleAction(2, 'fold');
     table.handleAction(3, 'fold');
@@ -127,8 +127,8 @@ test('Dealer ayrılırsa buton uygun oyuncuya geçer', (t) => {
     // Sıradaki dealer p3 olacaktı; p3 ayrılırsa rotasyon yine tutarlı olmalı
     // (pendingLeave oyuncu da göster/gösterme penceresi alır)
     table.players.find(p => p.id === 3).pendingLeave = true;
-    t.mock.timers.tick(12000);
-    t.mock.timers.tick(15000);
+    t.mock.timers.tick(PokerTable.SHOW_MUCK_DURATION);
+    t.mock.timers.tick(PokerTable.NEXT_HAND_DELAY);
     assert.strictEqual(table.gameState, 'pre-flop');
     assert.strictEqual(table.players.length, 2);
     assert.notStrictEqual(table.dealerId, 3, 'Ayrılan oyuncu dealer olamaz');
@@ -349,7 +349,7 @@ test('Fold ile kazanınca kazananın kartları gizli kalır', (t) => {
     assert.deepStrictEqual(state.showMuckDeciders, []);
 
     // Herkes karar verince pencere erken kapanır, reset kurulur ve yeni el başlar
-    t.mock.timers.tick(15000);
+    t.mock.timers.tick(PokerTable.NEXT_HAND_DELAY);
     assert.strictEqual(table.gameState, 'pre-flop');
 });
 
@@ -541,14 +541,14 @@ test('Fold-win: kimse otomatik açılmaz, herkese tek pencere aynı anda, timeou
     assert.deepStrictEqual(state.showMuckDeciders, [1, 2, 3]);
     assert.ok(state.turnEndTime > 0, 'Pencere geri sayımı yayınlanmalı');
 
-    t.mock.timers.tick(12000); // pencere süresi doldu → kimse göstermedi
+    t.mock.timers.tick(PokerTable.SHOW_MUCK_DURATION); // pencere süresi doldu → kimse göstermedi
 
     state = table.getPublicState();
     assert.deepStrictEqual(state.showMuckDeciders, []);
     assert.strictEqual(state.turnEndTime, null);
     assert.ok(state.players.every(p => p.revealedCards.length === 0), 'Timeout gösterme sayılmalı');
 
-    t.mock.timers.tick(15000);
+    t.mock.timers.tick(PokerTable.NEXT_HAND_DELAY);
     assert.strictEqual(table.gameState, 'pre-flop', 'Pencere bitince reset kurulup yeni el başlamalı');
 });
 
@@ -646,7 +646,7 @@ test('Pencere açıkken manuel startGame sekansı temiz iptal eder', (t) => {
     assert.deepStrictEqual(table.showMuckDeciders, []);
 
     // Bayat pencere timer'ı yeni ele dokunmamalı
-    t.mock.timers.tick(12000);
+    t.mock.timers.tick(PokerTable.SHOW_MUCK_DURATION);
     assert.strictEqual(table.gameState, 'pre-flop');
     assert.deepStrictEqual(table.showMuckDeciders, []);
 });

@@ -26,6 +26,19 @@ function seatOrQueue({ table, user, socketId, buyIn, isConnected = () => true })
         if (findSeatedTable(user.id, table)) return fail('Zaten başka bir masada oturuyorsunuz.');
 
         const bank = dbUser[chipCol(table)] || 0;
+
+        // 🏆 Sit & Go kaydı: ücret turnuva başlarken alınır, herkes aynı fişle başlar.
+        if (table.isSitGo) {
+            if (table.tournamentStatus !== 'registering') return fail('Turnuva başladı; bitince yeniden kayıt açılır.');
+            if (bank < table.entryFee) return fail(`Giriş ücreti ${table.entryFee}; bakiyeniz ${bank}.`);
+            const registered = table.addPlayer({
+                id: user.id, username: user.username, socketId, chips: table.startingStack, bankChips: bank
+            });
+            if (!registered.success) return fail(registered.message);
+            dequeueEverywhere(user.id, table);
+            return { success: true, seated: true };
+        }
+
         const amount = Number(buyIn);
         const min = table.minBuyIn > 0 ? table.minBuyIn : 1;
         const max = table.maxBuyIn > 0 ? table.maxBuyIn : bank;
