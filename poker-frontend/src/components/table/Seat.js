@@ -10,6 +10,8 @@ function statusBadge(player, gameState) {
   if (player.pendingLeave) return { text: '⚠️ Ayrılıyor', cls: 'leave' };
   if (player.status === 'all-in') return { text: '🔥 ALL-IN', cls: 'allin' };
   if (player.status === 'folded') return { text: 'Fold', cls: 'folded' };
+  if (player.sitOut) return { text: '☕ Mola', cls: 'sitout' };
+  if (player.chips === 0 && gameState !== 'finished') return { text: '🪙 Çipi bitti', cls: 'folded' };
   // El sürerken oturan yeni oyuncu: bu ele dahil değil, sıradaki eli bekliyor.
   const handActive = !['waiting', 'finished', 'showdown'].includes(gameState);
   if (handActive && player.status === 'waiting') return { text: '🕒 Sonraki el', cls: 'waiting' };

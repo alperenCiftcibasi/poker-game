@@ -101,9 +101,9 @@ test('markDisconnected işaretler, getPublicState yansıtır, reset masadan çı
     assert.strictEqual(table.gameState, 'finished');
 
     // Göster/gösterme penceresi: kopuk p1 hariç herkese aynı anda; kimse basmaz → süre dolar
-    t.mock.timers.tick(12000);
-    // 15sn reset: bağlantısı kopan p1 masadan çıkarılır
-    t.mock.timers.tick(15000);
+    t.mock.timers.tick(PokerTable.SHOW_MUCK_DURATION);
+    // reset: bağlantısı kopan p1 masadan çıkarılır
+    t.mock.timers.tick(PokerTable.NEXT_HAND_DELAY);
     assert.ok(!table.players.some(p => p.id === 1), 'Bağlantısı kopan p1 çıkarılmalı');
     assert.strictEqual(table.players.length, 2);
 });
@@ -116,15 +116,15 @@ test('markReconnected: yeniden bağlanan oyuncu reset\'te masada kalır', (t) =>
     table.startGame();
 
     table.markDisconnected(1);
-    table.markReconnected(1); // 15sn dolmadan geri geldi
+    table.markReconnected(1); // reset olmadan geri geldi
     assert.strictEqual(table.players[0].disconnected, false);
 
     table.handleAction(1, 'fold');
     table.handleAction(2, 'fold');
     assert.strictEqual(table.gameState, 'finished');
 
-    t.mock.timers.tick(12000); // göster/gösterme penceresi (tek pencere, herkese aynı anda)
-    t.mock.timers.tick(15000);
+    t.mock.timers.tick(PokerTable.SHOW_MUCK_DURATION); // göster/gösterme penceresi (tek pencere, herkese aynı anda)
+    t.mock.timers.tick(PokerTable.NEXT_HAND_DELAY);
     assert.ok(table.players.some(p => p.id === 1), 'Yeniden bağlanan p1 masada kalmalı');
     assert.strictEqual(table.players.length, 3);
 });

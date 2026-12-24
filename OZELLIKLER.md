@@ -98,8 +98,10 @@ Sadece admin kullanıcıların erişebildiği panel:
 - ✅ Süre dolunca: bahis yoksa **auto-check**, varsa **auto-fold**.
 - ✅ **Otomatik açılım (runout)**: herkes all-in olduğunda kartlar 5 sn aralıkla otomatik açılır.
 - ✅ Herkes çekilince el anında biter, pot tek kalana gider.
-- ✅ **El bitiminde 15 sn sonra otomatik yeni el** (yeterli oyuncu ve chip varsa).
-- ✅ El sonu reset: chip'i bitenler, ayrılmak isteyenler ve bağlantısı kopanlar masadan çıkarılır.
+- ✅ **Otomatik yeni el**: kart gösterme penceresi (en fazla 8 sn) kapandıktan 5 sn sonra.
+- ✅ **El sonucu**: kazananın aldığı çip ve kartları açıldıysa eli, masada ve logda gösterilir.
+- ✅ El sonu reset: ayrılmak isteyenler, bağlantısı kopanlar ve kasası da yetmeyen çipi bitenler masadan çıkarılır.
+- ✅ **Mola**: koltuğu koruyarak el atlama. Moladaki veya çipi biten oyuncu koltuğu en fazla 10 dk tutar.
 
 ### İsteğe bağlı kart açma
 - ✅ **El sırasında kartını gösterme** (blöf/psikoloji): 1. kart, 2. kart veya ikisi. Herkese yayınlanır.
@@ -120,7 +122,7 @@ Sadece admin kullanıcıların erişebildiği panel:
 
 ## 7. Masa Ayarları Oylama Sistemi
 
-Masadaki oyuncular oyun dışıyken (waiting/finished) ayar değişikliği önerebilir:
+Masadaki oyuncular her an ayar değişikliği önerebilir; el sürerken kabul edilen blind'lar sıradaki elde uygulanır:
 
 - ✅ Oylanabilir ayarlar: **Small Blind, Big Blind, Min Buy-In, Max Buy-In, Tur Süresi**.
 - ✅ **Çoğunluk oyu** ile karar (yarısından fazlası kabul → geçer).
@@ -138,8 +140,25 @@ Masadaki oyuncular oyun dışıyken (waiting/finished) ayar değişikliği öner
 - ✅ Buy-in **min/max ve bakiye sınırlarıyla** doğrulanır (istemci + sunucu).
 - ✅ **Günlük çip yenileme** (Türkiye saatiyle 00:00; sunucu uykudaysa uyanınca): çipi 3000'in altındakiler 3000'e tamamlanır, masada oturanlar dahil.
 - ✅ **Lider tablosu** (🏆): en zengin 20 oyuncu.
-- ❌ Oyun ortasında **rebuy / top-up** (masada otururken chip ekleme) yok — sadece oturarak buy-in.
+- ✅ **Çip ekleme (rebuy)**: otururken kasadan masaya; elin içindeyken istenirse el bitince uygulanır, masa üst sınırını aşamaz.
 - ❌ Rake (komisyon) yok.
+
+---
+
+### İstatistik & El Geçmişi (📊)
+- ✅ **Kişisel istatistik**: oynanan/kazanılan el, kâr-zarar, en büyük kazanç, showdown başarısı, ele girme oranı (normal çip, turnuva çipi ve Sit & Go ayrı, kalıcı).
+- ✅ **El geçmişi**: son 30 günün elleri, sokak sokak aksiyonlarla. Rakibin açmadığı kartlar gösterilmez.
+
+---
+
+### Sit & Go Turnuvası (🏆)
+- ✅ **Tek masalık elemeli turnuva**: admin masa oluştururken "Sit & Go" seçer; giriş ücreti, başlangıç fişi ve blind artış süresi ayarlanır.
+- ✅ **Kayıt ücretsiz iptal edilebilir**; ücret turnuva başlarken alınır. Masa dolunca kendiliğinden, en az 2 kişiyle elle başlar.
+- ✅ **Artan blindlar**: süre dolunca sıradaki elde yükselir.
+- ✅ **Ödül**: 2-3 kişi → tamamı 1.'ye; 4-6 → %65/%35; 7-9 → %50/%30/%20.
+- ✅ Bağlantısı kopan elenmez, blindları ödemeye devam eder (sırası 5 sn); çekilen elenir.
+- ✅ Masa silinirse veya sunucu yarıda kapanırsa giriş ücretleri herkese **iade** edilir.
+- ❌ Çok masalı turnuva, ante ve yeniden giriş (rebuy) yok.
 
 ---
 
@@ -195,10 +214,7 @@ Masadaki oyuncular oyun dışıyken (waiting/finished) ayar değişikliği öner
 Aşağıdakiler bilinçli birer eksik/gelecek adım; öncelik sana kalmış:
 
 - 💬 **Sohbet / emote** (oyuncular arası mesajlaşma) yok.
-- 📜 **El geçmişi / istatistik** kalıcı değil (log sadece bellekte, masadan çıkınca silinir).
-- 🏆 **Turnuva modu** (artan blindlar, elenme) yok — sadece cash game.
-- 💵 **Masada rebuy / add-on** (oyun sırasında chip tamamlama) yok.
-- ⏸️ İsteğe bağlı **sit-out / mola** (chip bitmeden elinden oturmama) yok.
+- 🏆 **Çok masalı turnuva** yok — yalnız tek masalık Sit & Go.
 - 🖼️ **Avatar / profil** özelleştirme yok.
 - 🎞️ Çiplerin pota **animasyonlu akışı** yok (statik gösterim).
 - 🔐 Şifre sıfırlama, 2FA, e-posta doğrulama yok.
@@ -209,8 +225,8 @@ Aşağıdakiler bilinçli birer eksik/gelecek adım; öncelik sana kalmış:
 
 ## 14. Test Kapsamı
 
-- **27 test** (`node --test`), tümü geçiyor.
-- Kapsanan senaryolar: side pot dağıtımı, all-in kırpma, min-raise, heads-up blind pozisyonları, süre dolması (check/fold), beraberlik, küsurat chip, fold ile gizli kart, showdown açılışı, kart sızıntısı engeli, kimlik/disconnect/buy-in (Faz 2 testleri).
+- **80 test** (`node --test`), tümü geçiyor.
+- Kapsanan senaryolar: side pot dağıtımı, all-in kırpma, min-raise, heads-up blind pozisyonları, süre dolması (check/fold), beraberlik, küsurat chip, fold ile gizli kart, showdown açılışı, kart sızıntısı engeli, kimlik/disconnect/buy-in, bakiye korunumu, el geçmişi, Sit & Go (eleme, ödül, iade).
 
 ---
 

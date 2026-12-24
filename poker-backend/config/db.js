@@ -75,6 +75,16 @@ const connectDB = async () => {
                 });
                 console.log('🛠️  Tables.type sütunu eklendi.');
             }
+            const sitgoColumns = {
+                format: { type: Sequelize.DataTypes.STRING, defaultValue: 'cash' },
+                startingStack: { type: Sequelize.DataTypes.INTEGER, defaultValue: 0 },
+                levelMinutes: { type: Sequelize.DataTypes.INTEGER, defaultValue: 0 }
+            };
+            for (const [name, column] of Object.entries(sitgoColumns)) {
+                if (tablesTable[name]) continue;
+                await qi.addColumn('Tables', name, { ...column, allowNull: false });
+                console.log(`🛠️  Tables.${name} sütunu eklendi.`);
+            }
         } catch (e) {
             console.warn('⚠️  turnuva çipi sütun kontrolü atlandı:', e.message);
         }

@@ -26,11 +26,14 @@ const startCronJobs = require('./cron/chipReset');
 const authRoutes = require('./routes/auth');
 const tableRoutes = require('./routes/table');
 const adminRoutes = require('./routes/admin');
+const statsRoutes = require('./routes/stats');
 const PokerTable = require('./game/PokerTable');
 const { activeTables, getTable, getOrLoadTable, findSeatedTable } = require('./game/tableRegistry');
 const { buildLobbyList } = require('./game/lobbyList');
-const { persistSeat, persistTable, chargeTreat } = require('./game/bankroll');
+const { chipCol, persistSeat, persistTable, chargeTreat, withUserLock } = require('./game/bankroll');
 const { seatOrQueue } = require('./game/seating');
+const { recordHand } = require('./game/handHistory');
+const { startTournament, finishTournament, recoverTournaments } = require('./game/tournamentStore');
 const safeOn = require('./game/safeOn');
 
 // Son güvenlik ağı: gözden kaçan bir promise hatası (ör. anlık DB kesintisi) süreci
@@ -47,6 +50,7 @@ app.use(express.json({ limit: '600kb' }));
 app.use('/api/auth', authRoutes);
 app.use('/api/tables', tableRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/stats', statsRoutes);
 
 // 🩺 Sağlık kontrolü / keep-alive endpoint'i. Render free tier ~15dk boştan sonra
 // uyur; UptimeRobot/cron-job.org bu route'a periyodik istek atarak instance'ı
@@ -72,7 +76,10 @@ if (fs.existsSync(path.join(buildPath, 'index.html'))) {
 }
 
 // Çip yenilemesi DB'ye ihtiyaç duyar; bağlantı hazır olunca başlat.
-connectDB().then(startCronJobs);
+const bootTime = new Date();
+connectDB()
+    .then(() => recoverTournaments(bootTime).catch(error => console.error('Turnuva iadesi başarısız:', error)))
+    .then(startCronJobs);
 
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: CORS_ORIGIN, methods: ["GET", "POST"] } });
@@ -85,10 +92,16 @@ app.set('io', io);
 // turnuva çipine dokunulmaz.
 const TREAT_COSTS = { tea: 50, ayran: 50 };
 
+// Yalnız oyuncunun kendisine: kasasındaki çip ve bekleyen çip eklemesi (herkese açık state'te yok).
+function emitSeatInfo(io, player) {
+    io.to(player.socketId).emit('seatInfo', { bankChips: player.bankChips || 0, pendingTopUp: player.pendingTopUp || 0 });
+}
+
 function broadcastTableUpdate(io, table) {
     const roomName = `table_${table.id}`;
     io.to(roomName).emit('tableUpdated', table.getPublicState());
     table.players.forEach(player => {
+        emitSeatInfo(io, player);
         if (player.status === 'playing' || player.status === 'all-in') {
             const handInfo = table.evaluatePlayerHand(player);
             if (handInfo) io.to(player.socketId).emit('handRankUpdate', { rank: handInfo.rank, comboCards: handInfo.comboCards });
@@ -102,11 +115,11 @@ function getOrCreateTable(tableId) {
         const dbTable = await require('./models/Table').findByPk(Number(key));
         if (!dbTable) return null;
 
-        const pokerTable = new PokerTable(key, dbTable.maxPlayers, dbTable.smallBlind, dbTable.bigBlind, () => {
+        const pokerTable = new PokerTable(key, dbTable.maxPlayers, dbTable.smallBlind, dbTable.bigBlind, (event) => {
             const t = getTable(key);
             if(t) {
                 // EĞER OYUN OTOMATİK BAŞLADIYSA KARTLARI DAĞIT
-                if (t.gameState === 'pre-flop') {
+                if (event === 'newHand') {
                     t.players.forEach(p => {
                         io.to(p.socketId).emit('receiveCards', { cards: p.cards });
                     });
@@ -121,8 +134,41 @@ function getOrCreateTable(tableId) {
         pokerTable.minBuyIn = dbTable.minBuyIn || 0;
         pokerTable.maxBuyIn = dbTable.maxBuyIn || 0;
         pokerTable.type = dbTable.type || 'normal';
+        pokerTable.name = dbTable.name;
+        if (dbTable.format === 'sitgo') {
+            pokerTable.configureSitGo({
+                entryFee: dbTable.minBuyIn, startingStack: dbTable.startingStack, levelMinutes: dbTable.levelMinutes
+            });
+            pokerTable.onTournamentEvent = (event) => {
+                io.to(`table_${key}`).emit('tournamentEvent', event);
+                if (event.type === 'finished') {
+                    finishTournament({ id: event.id, currency: chipCol(pokerTable), places: event.places })
+                        .catch(error => console.error(`Turnuva #${event.id} ödülleri yazılamadı (açılışta iade edilecek):`, error));
+                }
+            };
+        }
+        pokerTable.onHandRecorded = (record) => recordHand(pokerTable, record);
         return pokerTable;
     });
+}
+
+// Kartları dağıt ve masayı yayınla (elle başlatılan el / turnuva)
+function announceNewHand(table) {
+    table.players.forEach(player => {
+        io.to(player.socketId).emit('receiveCards', { cards: player.cards });
+    });
+    broadcastTableUpdate(io, table);
+}
+
+async function launchTournament(table) {
+    const result = await startTournament(table);
+    if (result.success) {
+        io.to(`table_${table.id}`).emit('tournamentEvent', { type: 'started', prizePool: table.tournament.prizePool });
+        announceNewHand(table);
+    } else {
+        broadcastTableUpdate(io, table);
+    }
+    return result;
 }
 
 io.use((socket, next) => {
@@ -188,6 +234,7 @@ io.on('connection', (socket) => {
         socket.join(`table_${table.id}`);
         socket.tableId = table.id;
         socket.emit('tableUpdated', table.getPublicState());
+        if (existingPlayer) emitSeatInfo(io, existingPlayer);
         // Masaya özel sohbet geçmişini yeni katılan sokete gönder
         socket.emit('chatHistory', table.chatHistory);
         // Yeniden bağlandıysa diğer oyuncular da koltuğun aktifleştiğini görsün
@@ -280,6 +327,11 @@ io.on('connection', (socket) => {
         socket.join(`table_${table.id}`);
         if (result.queued) socket.emit('queued', { tableId, position: result.position });
         broadcastTableUpdate(io, table);
+
+        // Sit & Go: son koltuk da dolunca kendiliğinden başlar
+        if (table.tournamentStatus === 'registering' && table.players.length === table.maxPlayers) {
+            await launchTournament(table);
+        }
     });
 
     // Lobiye dönüş: masa odasından çık ki bayat masa yayınları lobiye akmasın.
@@ -307,7 +359,26 @@ io.on('connection', (socket) => {
         broadcastTableUpdate(io, table);
     });
 
-    on('startGame', (tableId) => {
+    // ➕ Masada otururken kasadan çip ekleme (amount: 0 → bekleyen eklemeyi iptal)
+    on('topUp', async ({ tableId, amount } = {}) => {
+        const table = getTable(tableId);
+        if (!table) return;
+        // Kasa, süren bir bakiye işlemiyle (admin, ısmarlama) aynı anda değişmesin
+        const result = await withUserLock(socket.user.id, () => table.topUp(socket.user.id, amount));
+        if (!result.success) return socket.emit('error', result.message);
+        broadcastTableUpdate(io, table);
+    });
+
+    // ☕ Mola: koltuğu koruyarak el atla / oyuna dön
+    on('setSitOut', ({ tableId, sitOut } = {}) => {
+        const table = getTable(tableId);
+        if (!table) return;
+        const result = table.setSitOut(socket.user.id, sitOut);
+        if (!result.success) return socket.emit('error', result.message);
+        broadcastTableUpdate(io, table);
+    });
+
+    on('startGame', async (tableId) => {
         const table = getTable(tableId);
         if (!table) return;
         if (table.gameState !== 'waiting' && table.gameState !== 'finished') return;
@@ -317,14 +388,17 @@ io.on('connection', (socket) => {
             return socket.emit('error', 'Sadece masadaki oyuncular oyunu başlatabilir.');
         }
 
+        if (table.isSitGo) {
+            const launched = await launchTournament(table);
+            if (!launched.success) socket.emit('error', launched.message);
+            return;
+        }
+
         const result = table.startGame();
         if (!result.success) {
             socket.emit('error', result.message);
         } else {
-            table.players.forEach(player => {
-                io.to(player.socketId).emit('receiveCards', { cards: player.cards });
-            });
-            broadcastTableUpdate(io, table);
+            announceNewHand(table);
             console.log(`🚀 Masa ${tableId} manuel başlatıldı.`);
         }
     });
@@ -409,6 +483,7 @@ io.on('connection', (socket) => {
         if (result.resolved) {
             io.to(`table_${table.id}`).emit('voteResult', {
                 passed: result.passed,
+                deferred: result.deferred,
                 setting: result.setting,
                 oldValue: result.oldValue,
                 newValue: result.newValue
@@ -423,6 +498,7 @@ io.on('connection', (socket) => {
             if (expiryResult) {
                 io.to(`table_${table.id}`).emit('voteResult', {
                     passed: expiryResult.passed,
+                    deferred: expiryResult.deferred,
                     expired: true,
                     setting: expiryResult.setting,
                     oldValue: expiryResult.oldValue,
@@ -449,6 +525,7 @@ io.on('connection', (socket) => {
         if (result.resolved) {
             io.to(`table_${table.id}`).emit('voteResult', {
                 passed: result.passed,
+                deferred: result.deferred,
                 setting: result.setting,
                 oldValue: result.oldValue,
                 newValue: result.newValue
@@ -478,7 +555,7 @@ io.on('connection', (socket) => {
         //  kapanması canlı oyuncuyu düşürmemelidir.)
         if (leavingPlayer.socketId !== socket.id) return;
 
-        if (table.gameState === 'waiting') {
+        if (table.gameState === 'waiting' && !table.tournamentStarting) {
             // Oyun başlamadıysa oyuncuyu hemen masadan çıkar (ghost koltuk kalmasın)
             const hadProposal = !!table.activeProposal;
             table.removePlayer(socket.user.id);

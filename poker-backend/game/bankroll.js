@@ -14,7 +14,10 @@ const { activeTables, findSeatedTable } = require('./tableRegistry');
 const chipCol = (table) => (table && table.type === 'tournament') ? 'tournamentChips' : 'chips';
 
 // Oturan oyuncunun toplam bakiyesi. totalInvested yalnız el sürerken > 0'dır (endGame sıfırlar).
-const seatBalance = (p) => (p.bankChips || 0) + p.chips + (p.totalInvested || 0);
+// Sit & Go masasında öndeki çipler turnuva fişidir, para değildir → yalnız kasa sayılır.
+const seatBalance = (table, p) => table.isSitGo
+    ? (p.bankChips || 0)
+    : (p.bankChips || 0) + p.chips + (p.totalInvested || 0);
 
 // --- Kullanıcı kilidi ---
 const locks = new Map(); // String(userId) -> kuyruğun son promise'i
@@ -31,13 +34,18 @@ function withUserLock(userId, fn) {
     return run;
 }
 
+// Birden çok kullanıcıyı kilitler. Hep aynı sırayla alınır ki iki işlem birbirini beklemesin.
+function withUserLocks(userIds, fn) {
+    return [...new Set(userIds)].sort((a, b) => a - b)
+        .reduceRight((next, id) => () => withUserLock(id, next), fn)();
+}
+
 // Kısa DB kesintilerinde kaydı kaybetmemek için birkaç kez dener.
 const RETRY_DELAYS_MS = [500, 2000];
-async function writeBalance(userId, col, getValue) {
+async function withRetry(fn) {
     for (let attempt = 0; ; attempt++) {
         try {
-            await User.update({ [col]: getValue() }, { where: { id: userId } });
-            return;
+            return await fn();
         } catch (error) {
             if (attempt >= RETRY_DELAYS_MS.length) throw error;
             await new Promise(resolve => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
@@ -45,11 +53,17 @@ async function writeBalance(userId, col, getValue) {
     }
 }
 
+const writeBalance = (userId, col, getValue) =>
+    withRetry(() => User.update({ [col]: getValue() }, { where: { id: userId } }));
+
 // Bir koltuğun güncel bakiyesini DB'ye yazar. Hata fırlatmaz (loglar).
 function persistSeat(table, player) {
+    // Sit & Go'da kasa her değiştiğinde zaten anında yazılır. Burada yeniden yazmak, deploy sırasında
+    // yeni sunucunun açılışta yaptığı iadeyi, kapanmakta olan eski sunucuya ezdirirdi.
+    if (table.isSitGo) return Promise.resolve();
     const col = chipCol(table);
-    return withUserLock(player.id, () => writeBalance(player.id, col, () => seatBalance(player)))
-        .catch(error => console.error(`Bakiye kaydedilemedi (kullanıcı ${player.id}, ${col}=${seatBalance(player)}):`, error));
+    return withUserLock(player.id, () => writeBalance(player.id, col, () => seatBalance(table, player)))
+        .catch(error => console.error(`Bakiye kaydedilemedi (kullanıcı ${player.id}, ${col}=${seatBalance(table, player)}):`, error));
 }
 
 function persistTable(table) {
@@ -73,11 +87,17 @@ function findQueueEntry(userId, col) {
     return null;
 }
 
+// DB'deki bakiye değişti: oyuncu bu para birimiyle bir masada/kuyruktaysa kasasını da eşitle.
+function creditHolder(userId, col, delta) {
+    const holder = findSeat(userId, col)?.player || findQueueEntry(userId, col);
+    if (holder) holder.bankChips = (holder.bankChips || 0) + delta;
+}
+
 // Kilit ALTINDA çağrılır. Bakiyeyi delta kadar değiştirir.
 async function applyDelta(userId, col, delta) {
     const seat = findSeat(userId, col);
     if (seat) {
-        const { player } = seat;
+        const { table, player } = seat;
         const bank = player.bankChips || 0;
         // Masadaki yığına dışarıdan dokunulmaz; eksiltme yalnız kasadan yapılır.
         if (bank + delta < 0) {
@@ -85,12 +105,12 @@ async function applyDelta(userId, col, delta) {
         }
         player.bankChips = bank + delta;
         try {
-            await writeBalance(userId, col, () => seatBalance(player));
+            await writeBalance(userId, col, () => seatBalance(table, player));
         } catch (error) {
             player.bankChips -= delta;
             throw error;
         }
-        return { success: true, balance: seatBalance(player) };
+        return { success: true, balance: seatBalance(table, player) };
     }
 
     const user = await User.findByPk(userId);
@@ -107,8 +127,7 @@ async function applyDelta(userId, col, delta) {
 
     // Kuyruktaki kayıt bakiyenin kopyasını taşır → onu da güncelle. Yazma sürerken
     // sırası gelip oturtulduysa aynı farkı koltuğuna uygula.
-    const holder = findSeat(userId, col)?.player || findQueueEntry(userId, col);
-    if (holder) holder.bankChips = (holder.bankChips || 0) + delta;
+    creditHolder(userId, col, delta);
     return { success: true, balance };
 }
 
@@ -122,7 +141,7 @@ function topUpTo(userId, col, min) {
     return withUserLock(userId, async () => {
         const seat = findSeat(userId, col);
         const current = seat
-            ? seatBalance(seat.player)
+            ? seatBalance(seat.table, seat.player)
             : (await User.findByPk(userId))?.[col];
         if (current == null || current >= min) return 0;
         const result = await applyDelta(userId, col, min - current);
@@ -143,7 +162,7 @@ function chargeTreat(userId, cost) {
 
         const { table, player } = seat;
         const bank = player.bankChips || 0;
-        if (bank + player.chips < cost) return insufficient;
+        if ((table.isSitGo ? bank : bank + player.chips) < cost) return insufficient;
         const fromStack = Math.max(0, cost - bank);
         // El sürerken yığını 0'a indirme: 0-çipli ama hâlâ 'oynuyor' durumu motoru
         // şaşırtabilir. Masa boştayken tüm parasını harcayabilir (taban 0).
@@ -153,10 +172,10 @@ function chargeTreat(userId, cost) {
         }
         player.bankChips = bank - (cost - fromStack);
         player.chips -= fromStack;
-        await writeBalance(userId, 'chips', () => seatBalance(player))
+        await writeBalance(userId, 'chips', () => seatBalance(table, player))
             .catch(error => console.error(`Ismarlama kaydedilemedi (kullanıcı ${userId}):`, error)); // el sonunda yeniden yazılır
         return { success: true, table };
     });
 }
 
-module.exports = { chipCol, seatBalance, withUserLock, persistSeat, persistTable, adjustBalance, topUpTo, chargeTreat };
+module.exports = { chipCol, seatBalance, withUserLock, withUserLocks, withRetry, creditHolder, persistSeat, persistTable, adjustBalance, topUpTo, chargeTreat };

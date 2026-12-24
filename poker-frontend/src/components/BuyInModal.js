@@ -2,8 +2,13 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { chipIcon } from '../utils/currency';
 
 // Masaya oturmadan önce buy-in miktarını seçtiren modal.
+// Otururken çip eklemek için de kullanılır (title/confirmLabel/note ile).
 // bank: kullanıcının toplam bakiyesi (kasa + masa). null iken yükleniyor.
-function BuyInModal({ show, onClose, onConfirm, bank, settings, tableName }) {
+function BuyInModal({
+  show, onClose, onConfirm, bank, settings, tableName,
+  title = '🪑 Masaya Otur', confirmLabel = 'Otur', note = '',
+  insufficientText = 'Bu masaya oturmak için yeterli bakiyeniz yok.'
+}) {
   const minBuyIn = settings?.minBuyIn || 0;
   const maxBuyIn = settings?.maxBuyIn || 0;
   const bigBlind = settings?.bigBlind || 0;
@@ -42,7 +47,7 @@ function BuyInModal({ show, onClose, onConfirm, bank, settings, tableName }) {
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal-content buyin-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h2>🪑 Masaya Otur{tableName ? ` — ${tableName}` : ''}</h2>
+          <h2>{title}{tableName ? ` — ${tableName}` : ''}</h2>
           <button className="modal-close-btn" onClick={onClose}>✕</button>
         </div>
 
@@ -51,7 +56,7 @@ function BuyInModal({ show, onClose, onConfirm, bank, settings, tableName }) {
             <p className="buyin-loading">Bakiye yükleniyor...</p>
           ) : !bounds.canSit ? (
             <div className="buyin-insufficient">
-              <p>Bu masaya oturmak için yeterli bakiyeniz yok.</p>
+              <p>{insufficientText}</p>
               <p className="buyin-detail">
                 Gereken minimum: <strong>{bounds.lower}</strong> · Kasanız: <strong>{bank}</strong> {icon}
               </p>
@@ -98,6 +103,7 @@ function BuyInModal({ show, onClose, onConfirm, bank, settings, tableName }) {
                 onChange={(e) => setValue(Number(e.target.value))}
                 onBlur={() => setValue(clamp(Math.round(value)))}
               />
+              {note && <p className="buyin-detail">{note}</p>}
             </>
           )}
         </div>
@@ -109,7 +115,7 @@ function BuyInModal({ show, onClose, onConfirm, bank, settings, tableName }) {
             disabled={bank == null || !bounds?.canSit}
             onClick={handleConfirm}
           >
-            Otur ({bounds?.canSit ? clamp(Math.round(value)) : 0} {icon})
+            {confirmLabel} ({bounds?.canSit ? clamp(Math.round(value)) : 0} {icon})
           </button>
         </div>
       </div>

@@ -36,7 +36,15 @@ const Table = sequelize.define('Table', {
         // Oyun mekaniği ikisinde de aynı; yalnızca hangi bakiyeyle oynandığını belirler.
         type: DataTypes.STRING,
         defaultValue: 'normal' // 'normal' | 'tournament'
-    }
+    },
+    format: {
+        // 'cash' → serbest oyun; 'sitgo' → elemeli turnuva. Giriş ücreti minBuyIn'de tutulur,
+        // smallBlind/bigBlind ilk seviyenin blind'larıdır.
+        type: DataTypes.STRING,
+        defaultValue: 'cash'
+    },
+    startingStack: { type: DataTypes.INTEGER, defaultValue: 0 }, // yalnız sitgo
+    levelMinutes: { type: DataTypes.INTEGER, defaultValue: 0 }   // yalnız sitgo
 }, {
     timestamps: true
 });

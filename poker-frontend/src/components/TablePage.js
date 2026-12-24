@@ -15,8 +15,9 @@ import ChatPanel from './table/ChatPanel';
 import HandBanners from './table/HandBanners';
 import SettingsPanel from './table/SettingsPanel';
 import TeaFlight from './table/TeaFlight';
+import TournamentBar from './table/TournamentBar';
 import { getSeatPositions, assignSeats } from './table/seatLayout';
-import { chipIcon } from '../utils/currency';
+import { chipIcon, stackIcon } from '../utils/currency';
 
 const SETTING_LABELS = {
   smallBlind: 'Small Blind',
@@ -28,6 +29,7 @@ const SETTING_LABELS = {
 
 function TablePage({
   tableState, myCards, myHandRank, myComboCards, myInfo, onAction, onStartGame, onSit, onLeave, onGoLobby,
+  tournamentNotice, seatInfo, onOpenTopUp, onCancelTopUp, onSitOut,
   onRevealCards, onShowMuckDecision, revealMessages, activeProposal, voteResult,
   onProposeSettingChange, onVote, gameLog, chatMessages, onSendChat, onOpenTreat, teaAnims, avatarVersion
 }) {
@@ -56,7 +58,9 @@ function TablePage({
   const isCombo = (c) => comboSet.has(cardKey(c));
   const settings = tableState?.settings || {};
   const maxPlayers = tableState?.maxPlayers || Math.max(2, players.length);
-  const chipEmoji = chipIcon(settings.type); // turnuva masası → 💎, normal → 🍪
+  const chipEmoji = stackIcon(tableState); // Sit & Go → 🪙, turnuva çipi masası → 💎, normal → 🍪
+  const tournament = tableState?.tournament || null; // yalnız Sit & Go masalarında dolu
+  const tourRunning = tournament?.status === 'running';
 
   // Oyuncu durumu
   const myPlayer = players.find(p => p.id === myInfo?.id);
@@ -112,7 +116,16 @@ function TablePage({
 
   // "Ayrılıyor" durumu: aktif elde tur sonu (pendingLeave) veya oyun sonu "Ayrıldı" (left).
   const isPendingLeave = myPlayer?.pendingLeave || myPlayer?.left;
-  const canChangeSettings = amISitting && (gameState === 'waiting' || gameState === 'finished');
+  // Ayar önerisi her an yapılabilir; el sürerken kabul edilen blind'lar sıradaki elde geçerli olur.
+  const canChangeSettings = amISitting && !tournament;
+
+  // Çip ekleme / mola
+  const bankChips = seatInfo?.bankChips || 0;
+  const pendingTopUp = seatInfo?.pendingTopUp || 0;
+  const amSitOut = !!myPlayer?.sitOut;
+  // Çipim bitti ve elde değilim (all-in iken yığın 0 görünür, o sayılmaz)
+  const amBusted = amISitting && myPlayer.chips === 0 && !(isGameActive && myPlayer.status === 'all-in');
+  const playableCount = players.filter(p => p.chips > 0 && !p.sitOut).length;
 
   // Oturma kuyruğu: masa doluyken oturmak isteyenler burada bekler.
   const queue = tableState?.queue || [];
@@ -139,6 +152,8 @@ function TablePage({
         <HandBanners
           gameState={gameState}
           winners={winners}
+          results={tableState.results || []}
+          chipIcon={chipEmoji}
           isPendingLeave={isPendingLeave}
           revealMessages={revealMessages}
           activeProposal={activeProposal}
@@ -154,6 +169,16 @@ function TablePage({
           <span>Masa #{tableState.id}</span>
           <span className="state">{gameState}</span>
         </div>
+
+        {tournament && (
+          <TournamentBar
+            tournament={tournament}
+            settings={settings}
+            maxPlayers={maxPlayers}
+            prizeIcon={chipIcon(settings.type)}
+            notice={tournamentNotice}
+          />
+        )}
 
         <div className="pk-table-stage" ref={stageRef}>
           <TableFelt>
@@ -173,7 +198,7 @@ function TablePage({
                 isCurrentTurn={!!p && ((currentPlayer?.id === p.id && isGameActive) ||
                   (gameState === 'finished' && showMuckDeciders.includes(p.id)))}
                 timeLeft={timeLeft}
-                turnDuration={!!p && gameState === 'finished' && showMuckDeciders.includes(p.id) ? 12 : turnDuration}
+                turnDuration={!!p && gameState === 'finished' && showMuckDeciders.includes(p.id) ? (tableState.showMuckDuration || 8000) / 1000 : turnDuration}
                 gameState={gameState}
                 faceCards={p && p.id === myInfo.id ? safeMyCards : (p ? p.cards : [])}
                 highlightKeys={comboSet}
@@ -199,8 +224,18 @@ function TablePage({
         {amISitting ? (
           <div className="pk-myhand">
             <span className="pk-myhand-label">ELİNİZ</span>
-            {gameState === 'waiting' ? (
-              <span className="pk-myhand-waiting">Oyunun başlaması bekleniyor…</span>
+            {amBusted ? (
+              <span className="pk-myhand-waiting">
+                {tournament
+                  ? 'Fişiniz bitti.'
+                  : bankChips > 0
+                  ? 'Çipiniz bitti. Oyuna dönmek için çip ekleyin.'
+                  : 'Çipiniz bitti ve kasanız boş.'}
+              </span>
+            ) : amSitOut && !safeMyCards.length ? (
+              <span className="pk-myhand-waiting">☕ Moladasınız. Koltuğunuz en fazla 10 dakika ayrılır.</span>
+            ) : gameState === 'waiting' ? (
+              <span className="pk-myhand-waiting">{tournament ? 'Kaydınız alındı. Turnuvanın başlaması bekleniyor…' : 'Oyunun başlaması bekleniyor…'}</span>
             ) : safeMyCards.length > 0 ? (
               <>
                 <div className="pk-myhand-cards">
@@ -259,7 +294,12 @@ function TablePage({
         {/* Kontroller */}
         <div className="pk-controls">
           {/* Oturma: boş koltuk varsa oyun sürerken bile hemen otur; masa doluysa sıraya gir. */}
-          {!amISitting && !amQueued && (
+          {tournament && !amISitting && !tourRunning && !isFull && (
+            <button className="pk-ctrl-btn sit" onClick={onSit} disabled={tournament.status !== 'registering'}>
+              🏆 Kaydol ({tournament.entryFee} {chipIcon(settings.type)})
+            </button>
+          )}
+          {!tournament && !amISitting && !amQueued && (
             <button className="pk-ctrl-btn sit" onClick={onSit}>
               {isFull ? '⏳ Oturma Sırasına Gir' : '🪑 Masaya Otur'}
             </button>
@@ -273,11 +313,29 @@ function TablePage({
             <button className={`pk-ctrl-btn ${isPendingLeave ? 'pending' : 'leave'}`} onClick={onLeave}>
               {isPendingLeave
                 ? (myPlayer?.left ? '↩️ Masada Kal' : '🔄 Ayrılmayı İptal Et')
-                : '👋 Masadan Kalk'}
+                : tourRunning ? '🏳️ Turnuvadan Çekil' : tournament ? '↩️ Kaydı İptal Et' : '👋 Masadan Kalk'}
             </button>
           )}
-          {amISitting && gameState === 'waiting' && players.length >= 2 && (
-            <button className="pk-ctrl-btn start" onClick={onStartGame}>🎲 Oyunu Başlat</button>
+          {amISitting && !tournament && !myPlayer.left && (pendingTopUp > 0 ? (
+            <button className="pk-ctrl-btn pending" onClick={onCancelTopUp} title="El bitince masaya eklenecek">
+              ❌ +{pendingTopUp} {chipEmoji} Eklemeyi İptal Et
+            </button>
+          ) : bankChips > 0 && (
+            <button className={`pk-ctrl-btn topup ${amBusted ? 'urgent' : ''}`} onClick={onOpenTopUp}
+              title={`Kasanızda ${bankChips} çip var`}>
+              ➕ Çip Ekle
+            </button>
+          ))}
+          {amISitting && !tournament && !myPlayer.left && (
+            <button className={`pk-ctrl-btn ${amSitOut ? 'start' : 'sitout'}`} onClick={() => onSitOut(!amSitOut)}
+              title={amSitOut ? 'Sıradaki elden itibaren kart alırsınız' : 'Koltuğunuzu koruyarak sıradaki elleri atlayın'}>
+              {amSitOut ? '▶️ Oyuna Dön' : '☕ Mola Ver'}
+            </button>
+          )}
+          {amISitting && gameState === 'waiting' && playableCount >= 2 && (
+            <button className="pk-ctrl-btn start" onClick={onStartGame} disabled={tournament?.status === 'starting'}>
+              {tournament ? '🏆 Turnuvayı Başlat' : '🎲 Oyunu Başlat'}
+            </button>
           )}
           {canChangeSettings && !activeProposal && (
             <button className="pk-ctrl-btn settings" onClick={() => setShowSettingsPanel(s => !s)}>

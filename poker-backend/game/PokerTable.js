@@ -1,7 +1,12 @@
 const Deck = require('./Deck');
 const Hand = require('pokersolver').Hand;
+const sitgo = require('./sitgo');
 
-const SHOW_MUCK_DURATION = 12000; // el sonu "göster/gösterme" penceresi (herkese aynı anda)
+const SHOW_MUCK_DURATION = 8000; // el sonu "göster/gösterme" penceresi (herkese aynı anda)
+const NEXT_HAND_DELAY = 5000;    // pencere kapandıktan sonra yeni ele kadar bekleme
+const MAX_IDLE_DURATION = 10 * 60 * 1000; // moladaki / çipi biten oyuncu koltuğu en fazla bu kadar tutar
+const DISCONNECTED_TURN_DURATION = 5000; // turnuvada bağlantısı kopan oyuncunun sırası masayı bekletmesin
+const ACTIVE_STATES = ['pre-flop', 'flop', 'turn', 'river'];
 
 class PokerTable {
     constructor(id, maxPlayers, smallBlind, bigBlind, updateCallback, options = {}) {
@@ -26,6 +31,13 @@ class PokerTable {
         this.gameState = 'waiting';
         this.currentTurnIndex = -1;
         this.winners = [];
+        this.results = []; // el sonucu: [{ id, username, amount, hand }]
+
+        // El geçmişi: süren elin aksiyonları ve biten elin kaydı. Kayıt, kart gösterme penceresi
+        // kapanınca (gösterilen kartlar kesinleşince) onHandRecorded'a bir kez verilir.
+        this.handActions = [];
+        this.handRecord = null;
+        this.onHandRecorded = null;
 
         // Bahis turu durumu
         this.dealerId = null;      // buton sahibinin user id'si (eller arası kalıcı)
@@ -49,8 +61,18 @@ class PokerTable {
         // Para birimi türü ('normal' | 'tournament'). DB'den getOrCreateTable içinde set edilir.
         this.type = 'normal';
 
+        // 🏆 Sit & Go (configureSitGo ile açılır). Bu masalarda players[].chips turnuva fişidir,
+        // para DEĞİLDİR; oyuncunun gerçek bakiyesi yalnız bankChips'tir.
+        this.isSitGo = false;
+        this.tournament = null;      // sürerken: { id, startedAt, level, entrants, prizePool, payouts, places }
+        this.lastTournament = null;  // son biten turnuvanın sonucu: { prizePool, places }
+        this.tournamentStarting = false;
+        this.onTournamentEvent = null;
+
         // Oylama state'i
         this.activeProposal = null;
+        // El sürerken kabul edilen blind değişiklikleri; sıradaki elin başında uygulanır.
+        this.pendingSettings = {};
 
         // Masaya özel yazılı sohbet (son 50 mesaj bellekte tutulur; masa yaşadıkça kalır)
         this.chatHistory = [];
@@ -164,8 +186,9 @@ class PokerTable {
             bankChips: user.bankChips || 0, // oturma anında kasada (masa dışında) kalan çip
             cards: [], currentBet: 0, status: 'waiting', hasActed: false, handDescription: '',
             pendingLeave: false, left: false, totalInvested: 0, revealedCards: [], disconnected: false,
+            sitOut: false,    // ☕ mola: koltuk durur, yeni ellerde kart almaz
+            pendingTopUp: 0,  // el sürerken istenen çip ekleme; el bitince kasadan yığına geçer
             treat: null // 🍵🥛 SON ısmarlanan öğe ('tea'|'ayran'); yenisi ezer, kalkınca nesnesiyle gider
-
         };
     }
 
@@ -229,12 +252,208 @@ class PokerTable {
         return player;
     }
 
+    // --- 🏆 SIT & GO ---
+
+    configureSitGo({ entryFee, startingStack, levelMinutes }) {
+        Object.assign(this, {
+            isSitGo: true, entryFee, startingStack, levelMs: levelMinutes * 60 * 1000,
+            baseSmallBlind: this.smallBlind, baseBigBlind: this.bigBlind
+        });
+    }
+
+    // null (normal masa) | 'registering' | 'starting' | 'running'
+    get tournamentStatus() {
+        if (!this.isSitGo) return null;
+        if (this.tournament) return 'running';
+        return this.tournamentStarting ? 'starting' : 'registering';
+    }
+
+    // Giriş ücretleri alındıktan sonra çağrılır (bkz. tournamentStore.startTournament).
+    beginTournament({ id, prizePool }) {
+        const entrants = this.players.length;
+        this.tournament = {
+            id, prizePool, entrants, startedAt: Date.now(), level: 0,
+            payouts: sitgo.payouts(entrants, prizePool), places: []
+        };
+        this.lastTournament = null;
+        this.players.forEach(p => { p.chips = this.startingStack; });
+        return this.startGame();
+    }
+
+    // Süreye göre seviyeyi belirler; blind'lar yalnız el başında değişir.
+    _applyLevel() {
+        const t = this.tournament;
+        const level = Math.floor((Date.now() - t.startedAt) / this.levelMs);
+        const multiplier = sitgo.levelMultiplier(level);
+        this.smallBlind = this.baseSmallBlind * multiplier;
+        this.bigBlind = this.baseBigBlind * multiplier;
+        if (level !== t.level) {
+            t.level = level;
+            this._emitTournament({ type: 'level', level: level + 1, smallBlind: this.smallBlind, bigBlind: this.bigBlind });
+        }
+    }
+
+    // Elenenlerin derecesini yazar; tek oyuncu (veya hiç) kaldıysa turnuvayı bitirir.
+    // this.players elenenlerden arındırılmış olmalı.
+    _recordEliminations(eliminated) {
+        const t = this.tournament;
+        const finish = (player, place) => {
+            const entry = { id: player.id, username: player.username, place, prize: t.payouts[place - 1] || 0 };
+            t.places.unshift(entry);
+            return entry;
+        };
+        const ranked = sitgo.rankEliminated(eliminated);
+        const remaining = this.players.length;
+        for (let i = ranked.length - 1; i >= 0; i--) {
+            const entry = finish(ranked[i], remaining + 1 + i);
+            if (entry.place > 1) this._emitTournament({ type: 'eliminated', ...entry });
+        }
+        if (remaining > 1) return;
+
+        if (remaining === 1) finish(this.players[0], 1);
+        // Masa yeni kayıtlara açılır; oynamak isteyen yeniden kaydolur.
+        this.players = [];
+        this.tournament = null;
+        this.lastTournament = { prizePool: t.prizePool, places: t.places };
+        this.smallBlind = this.baseSmallBlind;
+        this.bigBlind = this.baseBigBlind;
+        this._emitTournament({ type: 'finished', id: t.id, places: t.places });
+    }
+
+    _emitTournament(event) {
+        if (this.onTournamentEvent) this.onTournamentEvent(event);
+    }
+
+    _tournamentState() {
+        if (!this.isSitGo) return null;
+        const t = this.tournament;
+        const entrants = t ? t.entrants : this.players.length;
+        const prizePool = t ? t.prizePool : entrants * this.entryFee;
+        const level = t ? t.level : 0;
+        const next = sitgo.levelMultiplier(level + 1);
+        return {
+            status: this.tournamentStatus,
+            entryFee: this.entryFee, startingStack: this.startingStack, levelMs: this.levelMs,
+            entrants, prizePool,
+            remaining: this.players.length,
+            payouts: t ? t.payouts : sitgo.payouts(entrants, prizePool),
+            level: level + 1,
+            nextLevelAt: t ? t.startedAt + (level + 1) * this.levelMs : null,
+            nextBlinds: [this.baseSmallBlind * next, this.baseBigBlind * next],
+            last: this.lastTournament
+        };
+    }
+
+    // Buton sahibi masadan düşerse butonu ondan önceki kalıcı oyuncuya bırak;
+    // böylece sıradaki elde buton doğru kişiye (ayrılanın soluna) geçer.
+    _keepDealerPosition(stays) {
+        const n = this.players.length;
+        const dealerSeat = this.players.findIndex(p => p.id === this.dealerId);
+        if (dealerSeat === -1 || stays(this.players[dealerSeat])) return;
+        for (let step = 1; step < n; step++) {
+            const candidate = this.players[(dealerSeat - step + n) % n];
+            if (stays(candidate)) { this.dealerId = candidate.id; return; }
+        }
+    }
+
+    _handActive() {
+        return ACTIVE_STATES.includes(this.gameState);
+    }
+
+    // Oyuncu şu an süren elde mi (kartı var, fold etmemiş)? Yığını o el boyunca sabittir.
+    _inHand(player) {
+        return this._handActive() && (player.status === 'playing' || player.status === 'all-in');
+    }
+
+    // Sıradaki elde kart alabilir mi?
+    _canPlay(player) {
+        return player.chips > 0 && !player.sitOut;
+    }
+
+    // Çipi biten oyuncu kasasından yeniden masaya çip getirebilir mi?
+    _canRebuy(player) {
+        return (player.bankChips || 0) >= Math.max(1, this.minBuyIn);
+    }
+
+    // ➕ Kasadan masadaki yığına çip ekle. Elin içindeyken yığın büyütülemez: istek saklanır,
+    // el bitince uygulanır. amount=0 bekleyen isteği iptal eder. Toplam bakiye değişmez.
+    topUp(userId, amount) {
+        const player = this.players.find(p => p.id === userId);
+        if (!player || player.left) return { success: false, message: 'Bu masada oturmuyorsunuz!' };
+        if (this.isSitGo) return { success: false, message: 'Turnuvada çip eklenemez.' };
+        if (!Number.isInteger(amount) || amount < 0) return { success: false, message: 'Geçersiz çip miktarı!' };
+        if (amount === 0) {
+            player.pendingTopUp = 0;
+            return { success: true, cancelled: true };
+        }
+        const bank = player.bankChips || 0;
+        if (amount > bank) return { success: false, message: `Kasanızda ${bank} çip var.` };
+        if (this.maxBuyIn > 0 && player.chips + amount > this.maxBuyIn) {
+            const room = Math.max(0, this.maxBuyIn - player.chips);
+            return { success: false, message: `Masa üst sınırı ${this.maxBuyIn}; en fazla ${room} çip ekleyebilirsiniz.` };
+        }
+        if (this._inHand(player)) {
+            player.pendingTopUp = amount;
+            return { success: true, pending: true };
+        }
+        if (player.chips === 0 && amount < this.minBuyIn) {
+            return { success: false, message: `Bu masada en az ${this.minBuyIn} çiple oynanır.` };
+        }
+        player.bankChips = bank - amount;
+        player.chips += amount;
+        player.pendingTopUp = 0;
+        this._refreshIdle(player);
+        return { success: true };
+    }
+
+    // El bitti: bekleyen çip eklemelerini, o anki kasa ve masa üst sınırına göre kırparak uygula.
+    _applyPendingTopUps() {
+        this.players.forEach(p => {
+            if (!p.pendingTopUp) return;
+            const room = this.maxBuyIn > 0 ? Math.max(0, this.maxBuyIn - p.chips) : Infinity;
+            const amount = Math.min(p.pendingTopUp, p.bankChips || 0, room);
+            p.pendingTopUp = 0;
+            p.bankChips = (p.bankChips || 0) - amount;
+            p.chips += amount;
+        });
+    }
+
+    // ☕ Mola aç/kapat. El içindeyse oyuncu elini bitirir, sıradaki elden itibaren kart almaz.
+    setSitOut(userId, sitOut) {
+        const player = this.players.find(p => p.id === userId);
+        if (!player || player.left) return { success: false, message: 'Bu masada oturmuyorsunuz!' };
+        if (this.isSitGo) return { success: false, message: 'Turnuvada mola verilemez.' };
+        player.sitOut = !!sitOut;
+        this._refreshIdle(player);
+        return { success: true };
+    }
+
+    // Oynamadan koltuk tutma süresi: mola verince / çip bitince başlar, oyuna dönünce sıfırlanır.
+    _refreshIdle(player) {
+        const idle = !this._canPlay(player) && !this._inHand(player);
+        if (!idle && !player.sitOut) return this._clearIdle(player);
+        if (player.idleTimer) return;
+        player.idleTimer = this._later(() => {
+            player.idleTimer = null;
+            if (!this.players.includes(player)) return;
+            if (this.gameState === 'waiting') this.removePlayer(player.id);
+            else player.pendingLeave = true; // süren eli bozma; el sonunda kalkar
+            if (this.updateCallback) this.updateCallback();
+        }, MAX_IDLE_DURATION);
+    }
+
+    _clearIdle(player) {
+        if (player.idleTimer) clearTimeout(player.idleTimer);
+        player.idleTimer = null;
+    }
+
     togglePendingLeave(userId) {
         const player = this.players.find(p => p.id === userId);
         if (!player) {
             // Oturmuyor ama oturma kuyruğunda olabilir → kuyruktan çıkar.
             return this.dequeue(userId) ? { action: 'dequeued' } : null;
         }
+        if (this.tournamentStarting) return null; // ücretler alınıyor; başlayınca çekilebilir
         if (this.gameState === 'waiting') {
             this.removePlayer(userId);
             return { action: 'removed' };
@@ -254,6 +473,7 @@ class PokerTable {
     }
 
     removePlayer(userId) {
+        this.players.filter(p => p.id === userId).forEach(p => this._clearIdle(p));
         this.players = this.players.filter(p => p.id !== userId);
 
         // Aktif oylama varsa kontrol et
@@ -305,9 +525,11 @@ class PokerTable {
     // aksi halde setTimeout'lar masaya referans tutar ve sızıntıya / hayalet
     // güncelleme çağrılarına yol açar.
     destroy() {
+        this._flushHandRecord();
         this.clearTurnTimer();
         this._clearShowMuck();
         this._clearProposal();
+        this.players.forEach(p => this._clearIdle(p));
         if (this.resetTimer) { clearTimeout(this.resetTimer); this.resetTimer = null; }
         if (this.runoutTimer) { clearTimeout(this.runoutTimer); this.runoutTimer = null; }
         this.updateCallback = null;
@@ -315,12 +537,13 @@ class PokerTable {
 
     startTurnTimer() {
         this.clearTurnTimer();
-        const activeStates = ['pre-flop', 'flop', 'turn', 'river'];
-        if (!activeStates.includes(this.gameState)) return;
+        if (!this._handActive()) return;
         if (this.currentTurnIndex < 0) return;
 
-        this.turnEndTime = Date.now() + this.turnTimerDuration;
         const currentPlayer = this.players[this.currentTurnIndex];
+        const duration = this.tournament && currentPlayer.disconnected
+            ? Math.min(DISCONNECTED_TURN_DURATION, this.turnTimerDuration) : this.turnTimerDuration;
+        this.turnEndTime = Date.now() + duration;
         const handAtSchedule = this.handNumber;
 
         this.turnTimer = this._later(() => {
@@ -330,45 +553,50 @@ class PokerTable {
             const action = currentPlayer.currentBet === this.betToMatch ? 'check' : 'fold';
             this.handleAction(currentPlayer.id, action);
             if (this.updateCallback) this.updateCallback();
-        }, this.turnTimerDuration);
+        }, duration);
     }
 
     startGame() {
         if (this.players.length < 2) return { success: false, message: "Yetersiz oyuncu!" };
 
-        // Chip kontrolü: En az iki oyuncunun chip'i olmalı
-        const playersWithChips = this.players.filter(p => p.chips > 0);
-        if (playersWithChips.length < 2) {
-            return { success: false, message: "Oyunu başlatmak için en az 2 oyuncunun chip'i olmalı!" };
+        // Çipi olan ve molada olmayan en az iki oyuncu olmalı
+        if (this.players.filter(p => this._canPlay(p)).length < 2) {
+            return { success: false, message: "Oyunu başlatmak için çipi olan ve molada olmayan en az 2 oyuncu gerekli!" };
         }
 
-        // Aktif oylama varsa iptal et
-        if (this.activeProposal) {
-            this._clearProposal();
-        }
+        // Önceki el sürerken kabul edilen blind değişiklikleri şimdi geçerli olur.
+        // (Süren oylama iptal edilmez; el boyunca devam eder.)
+        Object.assign(this, this.pendingSettings);
+        this.pendingSettings = {};
+        if (this.tournament) this._applyLevel();
 
         if (this.resetTimer) clearTimeout(this.resetTimer);
         if (this.runoutTimer) { clearTimeout(this.runoutTimer); this.runoutTimer = null; }
         this.clearTurnTimer();
         this._clearShowMuck();
 
+        this._flushHandRecord();
+        this.handActions = [];
         this.handNumber++;
         this.gameState = 'pre-flop';
         this.deck = this.createDeck();
         this.communityCards = [];
         this.pot = 0;
         this.winners = [];
+        this.results = [];
         this.betToMatch = 0;
         this.lastRaiseSize = this.bigBlind;
 
         this.players.forEach(player => {
+            player.handStartChips = player.chips; // turnuvada aynı elde elenenleri sıralamak için
             player.currentBet = 0;
             player.hasActed = false;
             player.handDescription = '';
             player.pendingLeave = false;
+            player.voluntary = false; // flop öncesi blind dışında gönüllü çip koydu mu (VPIP)
             player.totalInvested = 0;
             player.revealedCards = [];
-            if (player.chips > 0) {
+            if (this._canPlay(player)) {
                 player.cards = [this.deck.draw(), this.deck.draw()];
                 player.status = 'playing';
             } else {
@@ -403,10 +631,12 @@ class PokerTable {
 
         const sbAmt = Math.min(sbPlayer.chips, this.smallBlind);
         this.placeBet(sbPlayer, sbAmt);
+        this._logAction(sbPlayer, 'sb', sbAmt);
         if (sbPlayer.chips === 0) sbPlayer.status = 'all-in';
 
         const bbAmt = Math.min(bbPlayer.chips, this.bigBlind);
         this.placeBet(bbPlayer, bbAmt);
+        this._logAction(bbPlayer, 'bb', bbAmt);
         if (bbPlayer.chips === 0) bbPlayer.status = 'all-in';
 
         // hasActed bilinçli olarak false bırakılır: BB (ve SB) preflop option'ını korur
@@ -443,8 +673,7 @@ class PokerTable {
     }
 
     handleAction(userId, action, amount = 0) {
-        const activeStates = ['pre-flop', 'flop', 'turn', 'river'];
-        if (!activeStates.includes(this.gameState)) return { success: false, message: "Şu an hamle yapılamaz!" };
+        if (!this._handActive()) return { success: false, message: "Şu an hamle yapılamaz!" };
         if (this.currentTurnIndex === -1) return { success: false, message: "Şu an hamle yapılamaz!" };
 
         const playerIndex = this.players.findIndex(p => p.id === userId);
@@ -454,6 +683,7 @@ class PokerTable {
         const player = this.players[playerIndex];
         if (player.status !== 'playing') return { success: false, message: "Şu an hamle yapamazsınız!" };
 
+        const investedBefore = player.totalInvested;
         switch (action) {
             case 'fold':
                 // Kartlar silinmez: el sonunda "göster/gösterme" sırası için saklanır.
@@ -520,6 +750,12 @@ class PokerTable {
                 return { success: false, message: "Geçersiz hamle!" };
         }
 
+        const paid = player.totalInvested - investedBefore;
+        if (paid > 0 && this.gameState === 'pre-flop') player.voluntary = true;
+        // Borç yokken gelen 'call' aslında pastır; raise'de tutar "raise to" (sokak toplamı)
+        const logged = action === 'call' && paid === 0 ? 'check' : action;
+        this._logAction(player, logged, logged === 'raise' ? player.currentBet : paid);
+
         player.hasActed = true;
         this.checkNextStage();
         return { success: true, message: `Hamle: ${action}` };
@@ -532,9 +768,15 @@ class PokerTable {
         const activePlayers = this.players.filter(p => p.status === 'playing' || p.status === 'all-in');
         if (activePlayers.length === 1) {
             // Herkes çekildi: pot tek kalana, kartlar açılmadan
-            activePlayers[0].chips += this.pot;
+            const winner = activePlayers[0];
+            // Kazanç: pottan, kimsenin görmediği (kendisine dönen) bahis düşülür
+            const highestOther = Math.max(0, ...this.players.filter(p => p !== winner).map(p => p.totalInvested));
+            const uncalled = Math.max(0, winner.totalInvested - highestOther);
+            this.results = [{ id: winner.id, username: winner.username, amount: this.pot - uncalled, hand: '' }];
+            const payouts = new Map([[winner.id, this.pot]]);
+            winner.chips += this.pot;
             this.pot = 0;
-            this.endGame([activePlayers[0].username], "Diğerleri çekildi");
+            this.endGame([winner.username], "Diğerleri çekildi", payouts);
             return;
         }
 
@@ -610,7 +852,9 @@ class PokerTable {
         const contenders = this.players.filter(p =>
             p.status !== 'folded' && p.status !== 'sitting-out' && p.cards.length > 0
         );
-        const payouts = new Map(); // userId -> kazanılan miktar
+        const payouts = new Map(); // userId -> ödenen miktar (iade dahil)
+        const won = new Map();     // userId -> kazanılan miktar (karşılanmayan bahis iadesi hariç)
+        const addTo = (map, id, amount) => map.set(id, (map.get(id) || 0) + amount);
         let winnersData = [];
 
         try {
@@ -618,6 +862,7 @@ class PokerTable {
 
             if (contenders.length === 1) {
                 payouts.set(contenders[0].id, this.pot);
+                won.set(contenders[0].id, this.pot);
                 winnersData.push(contenders[0].username);
             } else {
                 contenders.forEach(player => {
@@ -647,17 +892,21 @@ class PokerTable {
                         const remainder = potAmount - share * potWinners.length;
 
                         potWinners.forEach(w => {
-                            payouts.set(w.id, (payouts.get(w.id) || 0) + share);
+                            addTo(payouts, w.id, share);
+                            addTo(won, w.id, share);
                             winnersData.push(w.username);
                         });
                         // Küsurat çip: butonun solundan itibaren ilk kazanana
                         if (remainder > 0) {
                             const oddChipWinner = this._firstFromDealer(potWinners);
-                            payouts.set(oddChipWinner.id, (payouts.get(oddChipWinner.id) || 0) + remainder);
+                            addTo(payouts, oddChipWinner.id, remainder);
+                            addTo(won, oddChipWinner.id, remainder);
                         }
                     } else if (eligibles.length === 1) {
-                        // Karşılanmayan bahis iadesi (uncalled bet)
-                        payouts.set(eligibles[0].id, (payouts.get(eligibles[0].id) || 0) + potAmount);
+                        // Bu seviyeye tek başına ulaştıysa karşılanmayan bahis iadesi (uncalled bet);
+                        // fold edenlerin çipi de varsa rakipsiz kazanılan yan pot.
+                        addTo(payouts, eligibles[0].id, potAmount);
+                        if (potAmount > contribution) addTo(won, eligibles[0].id, potAmount);
                     }
                     previous = level;
                 }
@@ -671,6 +920,7 @@ class PokerTable {
             console.error(`[Masa ${this.id}] Kazanan belirlenirken hata:`, error);
             // Güvenli geri dönüş: herkese kendi yatırımı iade edilir
             payouts.clear();
+            won.clear();
             winnersData = [];
             this.players.forEach(p => {
                 if (p.totalInvested > 0) payouts.set(p.id, p.totalInvested);
@@ -695,13 +945,60 @@ class PokerTable {
                 });
             });
         }
-        this.endGame([...winnerSet], "Showdown");
+        // El adı yalnız kartları açılan kazananlar için yayınlanır (gizli kart bilgisi sızmasın).
+        this.results = contenders.filter(p => won.has(p.id)).map(p => ({
+            id: p.id, username: p.username, amount: won.get(p.id),
+            hand: contenders.length > 1 && winnerSet.has(p.username) ? p.handDescription : ''
+        })).sort((a, b) => b.amount - a.amount);
+        this.endGame([...winnerSet], "Showdown", payouts);
     }
 
-    endGame(winnerNames, reason) {
+    _logAction(player, action, amount) {
+        this.handActions.push({
+            street: this.gameState, id: player.id, action, amount,
+            ...(player.chips === 0 && amount > 0 ? { allIn: true } : {})
+        });
+    }
+
+    // Biten elin kaydını hazırla (yığın/yatırım alanları sıfırlanmadan önce çağrılır).
+    _buildHandRecord(reason, payouts) {
+        const dealt = this.players.filter(p => p.cards.length > 0);
+        this.handRecord = {
+            smallBlind: this.smallBlind,
+            bigBlind: this.bigBlind,
+            board: [...this.communityCards],
+            pot: this.results.reduce((sum, r) => sum + r.amount, 0),
+            showdown: reason === 'Showdown',
+            actions: this.handActions,
+            players: dealt.map(p => ({
+                id: p.id,
+                username: p.username,
+                cards: [...p.cards],
+                revealed: p.revealedCards, // canlı referans: pencere kapanana dek açılanlar eklenir
+                hand: reason === 'Showdown' && p.status !== 'folded' ? p.handDescription : '',
+                folded: p.status === 'folded',
+                voluntary: !!p.voluntary,
+                won: this.results.find(r => r.id === p.id)?.amount || 0,
+                net: (payouts.get(p.id) || 0) - p.totalInvested
+            }))
+        };
+    }
+
+    _flushHandRecord() {
+        const record = this.handRecord;
+        this.handRecord = null;
+        if (!record || !this.onHandRecorded) return;
+        record.players.forEach(p => { p.revealed = [...p.revealed]; });
+        try { this.onHandRecorded(record); }
+        catch (error) { console.error(`[Masa ${this.id}] El kaydı hatası:`, error); }
+    }
+
+    endGame(winnerNames, reason, payouts = new Map()) {
         this.gameState = 'finished';
+        this._buildHandRecord(reason, payouts);
         // Pot dağıtıldı: artık kimsenin ortada çipi yok (bakiye = kasa + yığın + totalInvested).
         this.players.forEach(p => { p.totalInvested = 0; });
+        this._applyPendingTopUps();
         this.winners = winnerNames;
         this.currentTurnIndex = -1;
         this.clearTurnTimer();
@@ -720,18 +1017,32 @@ class PokerTable {
         this.showMuckDeciders = [];
     }
 
-    // El bitiminden 15 sn sonra masayı sıfırla / yeni eli başlat
+    // Kart gösterme penceresi kapandıktan NEXT_HAND_DELAY sonra masayı sıfırla / yeni eli başlat
     _armResetTimer() {
+        this._flushHandRecord();
         if (this.resetTimer) clearTimeout(this.resetTimer);
         this.resetTimer = this._later(() => {
             // Chip'i bitenleri, ayrılmak isteyenleri ("Ayrıldı" dahil) ve bağlantısı
             // kopanları masadan çıkar. (left, pendingLeave'i de set eder; yine de açık tutuyoruz.)
-            this.players = this.players.filter(p => !p.pendingLeave && !p.left && p.chips > 0 && !p.disconnected);
+            // Çipi biten ama kasası yeten oyuncu, sırada bekleyen yoksa çip eklemesi için oturur kalır.
+            const keepBusted = this.joinQueue.length === 0;
+            // Turnuvada bağlantısı kopan masada kalır (blind'ları öder), çipi biten veya çekilen elenir.
+            const stays = this.tournament
+                ? (p) => !p.pendingLeave && !p.left && p.chips > 0
+                : (p) => !p.pendingLeave && !p.left && !p.disconnected &&
+                    (p.chips > 0 || (keepBusted && this._canRebuy(p)));
+            this._keepDealerPosition(stays);
+            const gone = this.players.filter(p => !stays(p));
+            gone.forEach(p => this._clearIdle(p));
+            this.players = this.players.filter(stays);
+            if (this.tournament) this._recordEliminations(gone);
+            this._pruneProposal();
             // Ayrılanlardan boşalan koltuklara oturma kuyruğundakileri FIFO al.
             this._admitFromQueue();
             this.pot = 0;
             this.communityCards = [];
             this.winners =[];
+            this.results = [];
             this.dealerIndex = -1;
             this.sbIndex = -1;
             this.bbIndex = -1;
@@ -740,16 +1051,13 @@ class PokerTable {
                 p.cards =[]; p.status = 'waiting'; p.currentBet = 0; p.handDescription = ''; p.pendingLeave = false; p.totalInvested = 0; p.revealedCards = [];
             });
 
-            // En az 2 oyuncu ve en az 2 oyuncunun chip'i varsa oyunu başlat
-            const playersWithChips = this.players.filter(p => p.chips > 0);
-            if (this.players.length >= 2 && playersWithChips.length >= 2) {
-                this.startGame();
-            } else {
-                this.gameState = 'waiting';
-            }
+            // Oynayabilecek en az 2 oyuncu varsa yeni el, yoksa bekleme
+            this.gameState = 'waiting';
+            this.players.forEach(p => this._refreshIdle(p));
+            const started = this.startGame().success;
 
-            if (this.updateCallback) this.updateCallback();
-        }, 15000);
+            if (this.updateCallback) this.updateCallback(started ? 'newHand' : undefined);
+        }, NEXT_HAND_DELAY);
     }
 
     // Tek pencere: kartı olan ve iki kartı zaten açık olmayan herkese (fold edenler
@@ -868,9 +1176,13 @@ class PokerTable {
         return {
             id: this.id, gameState: this.gameState, pot: this.pot, turnEndTime: this.turnEndTime,
             maxPlayers: this.maxPlayers,
+            tournament: this._tournamentState(),
             communityCards: this.communityCards,
             currentTurnIndex: this.gameState === 'waiting' || this.gameState === 'finished' ? -1 : this.currentTurnIndex,
             winners: this.gameState === 'finished' ? this.winners : [],
+            handNumber: this.handNumber,
+            results: this.gameState === 'finished' ? this.results : [],
+            showMuckDuration: SHOW_MUCK_DURATION,
             showMuckDeciders: this.showMuckDeciders,
             betToMatch: this.betToMatch,
             minRaiseTo: this.betToMatch + this.lastRaiseSize,
@@ -883,6 +1195,7 @@ class PokerTable {
                 minBuyIn: this.minBuyIn,
                 maxBuyIn: this.maxBuyIn,
                 turnTimerDuration: this.turnTimerDuration,
+                pending: this.pendingSettings, // kabul edildi, sıradaki elde geçerli olacak
                 type: this.type // 'normal' | 'tournament' → istemci doğru çip ikonunu gösterir
             },
             activeProposal: this.getProposalState(),
@@ -892,6 +1205,7 @@ class PokerTable {
                 id: p.id, username: p.username, chips: p.chips, currentBet: p.currentBet, status: p.status, pendingLeave: p.pendingLeave,
                 left: !!p.left, // oyun sonu "Ayrıldı": bilgileri koltukta durur, sıradaki elde düşer
                 disconnected: !!p.disconnected,
+                sitOut: !!p.sitOut,
                 treat: p.treat || null, // 🍵🥛 koltukta duran son ısmarlama (kalkana kadar)
                 // Kartlar public state'te asla açık gitmez; gösterim revealedCards kanalından.
                 cards: [],
@@ -909,13 +1223,13 @@ class PokerTable {
     // --- OYLAMA SİSTEMİ ---
 
     proposeSettingChange(userId, setting, proposedValue) {
-        if (this.gameState !== 'waiting' && this.gameState !== 'finished') {
-            return { success: false, message: 'Oyun devam ederken ayar değiştirilemez.' };
-        }
-
         const proposer = this.players.find(p => p.id === userId);
         if (!proposer) {
             return { success: false, message: 'Sadece masada oturan oyuncular öneri yapabilir.' };
+        }
+
+        if (this.isSitGo) {
+            return { success: false, message: 'Turnuva masasının ayarları değiştirilemez.' };
         }
 
         if (this.activeProposal) {
@@ -932,11 +1246,13 @@ class PokerTable {
             return { success: false, message: 'Geçerli bir pozitif sayı girin.' };
         }
 
-        // Çapraz validasyon
-        if (setting === 'smallBlind' && numValue >= this.bigBlind) {
+        // Çapraz validasyon (kabul edilip sıradaki eli bekleyen blind'lar dahil)
+        const smallBlind = this.pendingSettings.smallBlind ?? this.smallBlind;
+        const bigBlind = this.pendingSettings.bigBlind ?? this.bigBlind;
+        if (setting === 'smallBlind' && numValue >= bigBlind) {
             return { success: false, message: 'Small Blind, Big Blind\'dan küçük olmalı.' };
         }
-        if (setting === 'bigBlind' && numValue <= this.smallBlind) {
+        if (setting === 'bigBlind' && numValue <= smallBlind) {
             return { success: false, message: 'Big Blind, Small Blind\'dan büyük olmalı.' };
         }
         if (setting === 'minBuyIn' && this.maxBuyIn > 0 && numValue > this.maxBuyIn) {
@@ -951,7 +1267,7 @@ class PokerTable {
 
         // Tek oyuncu varsa direkt uygula
         if (this.players.length === 1) {
-            this[setting] = numValue;
+            this._applySetting(setting, numValue);
             return { success: true, immediate: true, setting, newValue: numValue };
         }
 
@@ -963,7 +1279,7 @@ class PokerTable {
             proposerId: userId,
             proposerUsername: proposer.username,
             setting: setting,
-            currentValue: this[setting],
+            currentValue: this.pendingSettings[setting] ?? this[setting],
             proposedValue: numValue,
             votes: votes,
             expiresAt: Date.now() + 30000,
@@ -1020,9 +1336,9 @@ class PokerTable {
             const setting = this.activeProposal.setting;
             const newValue = this.activeProposal.proposedValue;
             const oldValue = this.activeProposal.currentValue;
-            this[setting] = newValue;
+            const deferred = this._applySetting(setting, newValue);
             this._clearProposal();
-            return { passed: true, setting, oldValue, newValue };
+            return { passed: true, deferred, setting, oldValue, newValue };
         }
 
         // Reddedildi mi: yeterli red
@@ -1047,7 +1363,7 @@ class PokerTable {
                 newValue: this.activeProposal.proposedValue
             };
             if (passed) {
-                this[this.activeProposal.setting] = this.activeProposal.proposedValue;
+                result.deferred = this._applySetting(this.activeProposal.setting, this.activeProposal.proposedValue);
             }
             this._clearProposal();
             return result;
@@ -1072,11 +1388,31 @@ class PokerTable {
         };
 
         if (passed) {
-            this[this.activeProposal.setting] = this.activeProposal.proposedValue;
+            result.deferred = this._applySetting(this.activeProposal.setting, this.activeProposal.proposedValue);
         }
 
         this._clearProposal();
         return result;
+    }
+
+    // Kabul edilen ayarı uygular. Blind'lar el sürerken değişmez, sıradaki ele ertelenir (true döner).
+    _applySetting(setting, value) {
+        if ((setting === 'smallBlind' || setting === 'bigBlind') && this._handActive()) {
+            this.pendingSettings[setting] = value;
+            return true;
+        }
+        this[setting] = value;
+        return false;
+    }
+
+    // Eller arası temizlikte masadan düşenlerin oyunu sil; öneren gittiyse oylamayı iptal et.
+    _pruneProposal() {
+        if (!this.activeProposal) return;
+        const seated = new Set(this.players.map(p => p.id));
+        if (!seated.has(this.activeProposal.proposerId)) return this._clearProposal();
+        for (const id of [...this.activeProposal.votes.keys()]) {
+            if (!seated.has(id)) this.activeProposal.votes.delete(id);
+        }
     }
 
     _clearProposal() {
@@ -1101,3 +1437,4 @@ class PokerTable {
 }
 
 module.exports = PokerTable;
+Object.assign(module.exports, { SHOW_MUCK_DURATION, NEXT_HAND_DELAY, MAX_IDLE_DURATION });

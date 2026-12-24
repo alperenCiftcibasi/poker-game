@@ -9,3 +9,8 @@ export function chipIcon(type) {
 export function chipLabel(type) {
   return type === 'tournament' ? 'Turnuva Çipi' : 'Çip';
 }
+
+// Masada oynanan çipin ikonu: Sit & Go'da para değil turnuva fişi (🪙) oynanır.
+export function stackIcon(tableState) {
+  return tableState?.tournament ? '🪙' : chipIcon(tableState?.settings?.type);
+}
