@@ -356,12 +356,13 @@ function App() {
 
   // --- İŞLEV FONKSİYONLARI ---
 
-  const handleLogin = async (username, password) => {
+  // Admin şifreyi sıfırladıysa { mustChangePassword, message } döner; giriş ekranı yeni şifre ister.
+  const handleLogin = async (username, password, newPassword) => {
     try {
       const res = await fetch(`${SERVER_URL}/api/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ username, password, newPassword }),
       });
       const data = await res.json();
       if (data.token) {
@@ -370,6 +371,8 @@ function App() {
         setToken(data.token);
         setUser(data.user); // User state'ini güncelle
         navigate('/lobby');
+      } else if (data.mustChangePassword) {
+        return data;
       } else {
         alert(data.message);
       }

@@ -3,6 +3,7 @@ const User = require('../models/User');
 const { adjustBalance } = require('../game/bankroll');
 const verifyAdmin = require('../middleware/adminMiddleware');
 const { closeSessions } = require('../middleware/session');
+const { setPassword, temporaryPassword } = require('../middleware/credentials');
 
 const router = express.Router();
 
@@ -10,12 +11,41 @@ const router = express.Router();
 router.get('/users', verifyAdmin, async (req, res) => {
     try {
         const users = await User.findAll({
-            attributes: ['id', 'username', 'chips', 'tournamentChips', 'isAdmin', 'isApproved', 'createdAt'],
+            attributes: ['id', 'username', 'chips', 'tournamentChips', 'isAdmin', 'isApproved', 'mustChangePassword', 'createdAt'],
             order: [['createdAt', 'DESC']]
         });
         res.status(200).json(users);
     } catch (error) {
         console.error('Kullanıcı Listeleme Hatası:', error);
+        res.status(500).json({ message: 'Sunucu hatası oluştu.' });
+    }
+});
+
+// 🔑 ŞİFRE SIFIRLA (Sadece Admin): geçici şifre üretir, oyuncunun oturumlarını kapatır.
+// Geçici şifre yalnız bu yanıtta görünür; veritabanında hash'i durur.
+router.post('/reset-password', verifyAdmin, async (req, res) => {
+    try {
+        const userId = Number(req.body.userId);
+        if (!Number.isInteger(userId) || userId <= 0) {
+            return res.status(400).json({ message: 'Kullanıcı ID gereklidir.' });
+        }
+        if (userId === req.user.id) {
+            return res.status(400).json({ message: 'Kendi şifrenizi Hesap ekranından değiştirin.' });
+        }
+        const user = await User.findByPk(userId);
+        if (!user) return res.status(404).json({ message: 'Kullanıcı bulunamadı.' });
+
+        const password = temporaryPassword();
+        await setPassword(user, password, { temporary: true });
+        await user.save();
+        closeSessions(req.app.get('io'), userId);
+
+        res.status(200).json({
+            message: `${user.username} için geçici şifre oluşturuldu.`,
+            temporaryPassword: password
+        });
+    } catch (error) {
+        console.error('Şifre Sıfırlama Hatası:', error);
         res.status(500).json({ message: 'Sunucu hatası oluştu.' });
     }
 });

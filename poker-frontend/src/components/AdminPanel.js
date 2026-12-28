@@ -137,6 +137,37 @@ function AdminPanel({ show, onClose, token }) {
     }
   };
 
+  const handleResetPassword = async (userId, username) => {
+    if (!window.confirm(`${username} kullanıcısının şifresi sıfırlansın mı?\n\nEski şifresi geçersiz olur ve açık oturumları kapanır. Oyundaysa bağlantısı kopar.`)) {
+      return;
+    }
+
+    try {
+      const res = await fetch(`${SERVER_URL}/api/admin/reset-password`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({ userId })
+      });
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        alert(data.message || 'İşlem başarısız');
+        return;
+      }
+
+      // prompt: şifre seçilip kopyalanabilsin
+      window.prompt(`${data.message}\nKopyalayıp oyuncuya iletin, bir daha gösterilmez. Oyuncu girerken yeni şifresini belirleyecek.`, data.temporaryPassword);
+      loadUsers();
+    } catch (error) {
+      console.error('Şifre sıfırlama hatası:', error);
+      alert('İşlem sırasında bir hata oluştu.');
+    }
+  };
+
   const handleDeleteUser = async (userId, username) => {
     if (!window.confirm(`${username} kullanıcısını silmek istediğinize emin misiniz?\nBu işlem geri alınamaz!`)) {
       return;
@@ -232,7 +263,7 @@ function AdminPanel({ show, onClose, token }) {
                     </td>
                     <td className="status-cell">
                       {user.isApproved ? (
-                        <span className="approved-badge">✅ Onaylı</span>
+                        <span className="approved-badge">{user.mustChangePassword ? '🔑 Geçici şifre' : '✅ Onaylı'}</span>
                       ) : (
                         <span className="pending-badge">⏳ Bekliyor</span>
                       )}
@@ -276,6 +307,13 @@ function AdminPanel({ show, onClose, token }) {
                         title="Admin Yap/Kaldır"
                       >
                         🎖️
+                      </button>
+                      <button
+                        className="btn-admin btn-reset-password"
+                        onClick={() => handleResetPassword(user.id, user.username)}
+                        title="Şifreyi Sıfırla"
+                      >
+                        🔑
                       </button>
                       <button 
                         className="btn-admin btn-delete" 

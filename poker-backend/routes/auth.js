@@ -4,7 +4,7 @@ const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 const User = require('../models/User');
 const verifyToken = require('../middleware/authMiddleware');
 const { issueToken, closeSessions } = require('../middleware/session');
-const { passwordError, usernameError } = require('../middleware/credentials');
+const { passwordError, usernameError, setPassword } = require('../middleware/credentials');
 
 const router = express.Router();
 
@@ -74,7 +74,8 @@ router.post('/register', registerLimiter, async (req, res) => {
 // 🔵 GİRİŞ YAP API'si
 router.post('/login', loginLimiter, async (req, res) => {
     try {
-        const { username, password } = req.body;
+        // newPassword: yalnız admin şifreyi sıfırladıysa, geçici şifreyle birlikte gönderilir
+        const { username, password, newPassword } = req.body;
         if (typeof username !== 'string' || typeof password !== 'string') {
             return res.status(400).json({ message: 'Kullanıcı adı ve şifre gereklidir.' });
         }
@@ -97,7 +98,17 @@ router.post('/login', loginLimiter, async (req, res) => {
             return res.status(403).json({ message: 'Hesabınız henüz onaylanmadı. Admin onayı bekleniyor.' });
         }
 
-        // 4. Her şey doğruysa JWT Token (Giriş Kartı) oluştur
+        // 4. Geçici şifreyle giriş: yeni şifre belirlenmeden oturum açılmaz
+        if (user.mustChangePassword) {
+            const problem = newPassword === undefined ? 'Şifreniz sıfırlandı. Yeni bir şifre belirleyin.'
+                : newPassword === password ? 'Yeni şifre geçici şifreyle aynı olamaz.'
+                : passwordError(newPassword, user.username);
+            if (problem) return res.status(403).json({ message: problem, mustChangePassword: true });
+            await setPassword(user, newPassword);
+            await user.save();
+        }
+
+        // 5. Her şey doğruysa JWT Token (Giriş Kartı) oluştur
         const token = issueToken(user); // 1 gün geçerli
 
         res.status(200).json({
@@ -295,9 +306,7 @@ router.post('/change-password', accountLimiter, verifyToken, async (req, res) =>
         }
 
         // 5. Yeni şifreyi kriptola ve kaydet
-        const salt = await bcrypt.genSalt(10);
-        user.password = await bcrypt.hash(newPassword, salt);
-        user.tokenVersion += 1; // eski tokenlar geçersiz
+        await setPassword(user, newPassword);
         await user.save();
         closeSessions(req.app.get('io'), user.id, socketId);
 

@@ -1,6 +1,9 @@
 // Kayıt ve hesap değişikliklerinde kullanıcı adı / şifre kuralları.
 // Girişte uygulanmaz: eski kısa şifreli hesaplar girebilmeye devam eder.
 
+const { randomInt } = require('crypto');
+const bcrypt = require('bcrypt');
+
 const MIN_PASSWORD = 8;
 const MAX_PASSWORD_BYTES = 72; // bcrypt daha uzununu sessizce kırpar
 
@@ -30,4 +33,16 @@ function usernameError(username) {
     return null;
 }
 
-module.exports = { passwordError, usernameError };
+// Şifreyi değiştirir ve kullanıcının tüm eski tokenlarını geçersiz kılar (user.save() çağırana ait).
+async function setPassword(user, password, { temporary = false } = {}) {
+    user.password = await bcrypt.hash(password, 10);
+    user.tokenVersion += 1;
+    user.mustChangePassword = temporary;
+}
+
+// Admin'in oyuncuya ileteceği geçici şifre. Karışan karakterler (0/o, 1/l/i) yok.
+const TEMP_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
+const temporaryPassword = () =>
+    Array.from({ length: 10 }, () => TEMP_ALPHABET[randomInt(TEMP_ALPHABET.length)]).join('');
+
+module.exports = { passwordError, usernameError, setPassword, temporaryPassword };

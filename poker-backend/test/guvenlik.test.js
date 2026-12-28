@@ -105,6 +105,37 @@ test('Silinen hesabın oturumu hemen kapanır; admin yetkisi veritabanından oku
     assert.strictEqual((await call('DELETE', '/admin/user/1', { token: admin })).status, 403);
 });
 
+test('Şifre sıfırlama: geçici şifre yalnız yeni şifre belirlemeye yarar', async () => {
+    const [admin, player] = [(await login('yonetici')).token, (await login('oyuncu')).token];
+    const reset = (token, userId) => call('POST', '/admin/reset-password', { token, body: { userId } });
+    assert.strictEqual((await reset(player, 1)).status, 403);
+    assert.strictEqual((await reset(admin, 1)).status, 400, 'kendi şifresini sıfırlayamaz');
+    assert.strictEqual((await reset(admin, 99)).status, 404);
+
+    const { status, temporaryPassword: temp } = await reset(admin, 2);
+    assert.strictEqual(status, 200);
+    assert.deepStrictEqual(closed, [['user_2', null]]);
+    assert.strictEqual((await call('GET', '/auth/me', { token: player })).status, 401);
+    assert.strictEqual((await login('oyuncu')).status, 400, 'eski şifre artık geçmez');
+
+    const complete = (newPassword) => call('POST', '/auth/login', { body: { username: 'oyuncu', password: temp, newPassword } });
+    for (const bad of [undefined, 'kisa', temp, 12345678]) {
+        const result = await complete(bad);
+        assert.deepStrictEqual([result.status, result.mustChangePassword, result.token], [403, true, undefined], `yeni=${bad}`);
+    }
+    const done = await complete('yepyeni-sifre');
+    assert.strictEqual(done.status, 200);
+    assert.strictEqual((await call('GET', '/auth/me', { token: done.token })).status, 200);
+    assert.strictEqual((await login('oyuncu', temp)).status, 400, 'geçici şifre bir kez kullanılır');
+    assert.strictEqual((await login('oyuncu', 'yepyeni-sifre')).status, 200);
+});
+
+test('Normal girişte newPassword şifreyi değiştirmez', async () => {
+    const result = await call('POST', '/auth/login', { body: { username: 'oyuncu', password: PASSWORD, newPassword: 'baska-sifre' } });
+    assert.strictEqual(result.status, 200);
+    assert.strictEqual((await login('oyuncu')).status, 200);
+});
+
 test('Veritabanı yanıt vermezse oturum geçersiz sayılmaz', async (t) => {
     const { token } = await login('oyuncu');
     t.mock.method(console, 'error', () => {});

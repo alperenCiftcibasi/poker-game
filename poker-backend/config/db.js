@@ -33,12 +33,13 @@ const isDbReady = () => ready;
 // Şema koruması: production'da düz sync() var olan tabloya sütun EKLEMEZ, sonradan gelen
 // sütunlar burada eklenir. Tekrar çalıştırılabilir ve iki veritabanında da çalışır. Hata
 // yutulmaz: eksik sütunla açılan sunucu her sorguda hata verirdi.
-const { TEXT, INTEGER, STRING } = Sequelize.DataTypes;
+const { TEXT, INTEGER, STRING, BOOLEAN } = Sequelize.DataTypes;
 const ADDED_COLUMNS = {
     Users: {
         avatar: { type: TEXT, allowNull: true },
         tournamentChips: { type: INTEGER, allowNull: false, defaultValue: 0 },
-        tokenVersion: { type: INTEGER, allowNull: false, defaultValue: 0 }
+        tokenVersion: { type: INTEGER, allowNull: false, defaultValue: 0 },
+        mustChangePassword: { type: BOOLEAN, allowNull: false, defaultValue: false }
     },
     Tables: {
         type: { type: STRING, allowNull: false, defaultValue: 'normal' },

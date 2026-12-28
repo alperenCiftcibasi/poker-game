@@ -35,6 +35,12 @@ const User = sequelize.define('User', {
         allowNull: false,
         defaultValue: 0
     },
+    mustChangePassword: {
+        // Admin şifreyi sıfırladı: geçici şifreyle girerken yeni şifre belirlemek zorunlu
+        type: DataTypes.BOOLEAN,
+        allowNull: false,
+        defaultValue: false
+    },
     avatar: {
         // Profil fotoğrafı: istemcide küçültülüp sıkıştırılmış base64 data URL
         // (ör. "data:image/jpeg;base64,...."). Yoksa null → baş harf avatarı gösterilir.

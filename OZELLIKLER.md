@@ -37,7 +37,8 @@
 - ✅ **Rate limiting**: kayıt, giriş ve hesap değişikliği için ayrı ayrı, IP başına 15 dakikada en fazla 20 deneme (giriş ve hesapta yalnız başarısızlar sayılır).
 - ✅ **Oturum kapatma**: şifre değişince diğer cihazlardaki, hesap silinince tüm oturumlar anında kapanır.
 - ✅ Yeni kullanıcıya **3000 başlangıç çipi**.
-- ❌ Şifre sıfırlama / e-posta doğrulama yok.
+- ✅ **Şifre sıfırlama (admin üzerinden)**: admin geçici şifre üretir, oyuncu girerken yeni şifresini belirler.
+- ❌ E-posta doğrulama yok.
 
 ---
 
@@ -48,6 +49,7 @@ Sadece admin kullanıcıların erişebildiği panel:
 - ✅ **Tüm kullanıcıları listele** (ID, ad, chip, rol, onay durumu).
 - ✅ **Chip ekle / çıkar** (pozitif/negatif miktar; negatife düşürmeye izin vermez).
 - ✅ **Admin yetkisi ver / kaldır** (kendine yapamaz).
+- ✅ **Şifre sıfırla** (🔑): geçici şifre bir kez gösterilir, oyuncunun açık oturumları kapanır.
 - ✅ **Kullanıcı sil** (kendini silemez).
 - ✅ **Onayla / reddet** (reddedilen kullanıcı silinir).
 - ✅ **Masa oluşturma** admin'e özel (lobi ekranından).
@@ -221,14 +223,14 @@ Aşağıdakiler bilinçli birer eksik/gelecek adım; öncelik sana kalmış:
 - 🏆 **Çok masalı turnuva** yok — yalnız tek masalık Sit & Go.
 - 🖼️ **Avatar / profil** özelleştirme yok.
 - 🎞️ Çiplerin pota **animasyonlu akışı** yok (statik gösterim).
-- 🔐 Şifre sıfırlama, 2FA, e-posta doğrulama yok.
+- 🔐 E-postayla şifre sıfırlama, 2FA, e-posta doğrulama yok.
 - 🃏 Diğer varyantlar (Omaha, Short Deck) yok — yalnız Texas Hold'em.
 
 ---
 
 ## 14. Test Kapsamı
 
-- **92 test** (`node --test`), tümü geçiyor.
+- **94 test** (`node --test`), tümü geçiyor.
 - Kapsanan senaryolar: side pot dağıtımı, all-in kırpma, min-raise, heads-up blind pozisyonları, süre dolması (check/fold), beraberlik, küsurat chip, fold ile gizli kart, showdown açılışı, kart sızıntısı engeli, kimlik/disconnect/buy-in, bakiye korunumu, el geçmişi, Sit & Go (eleme, ödül, iade).
 
 ---
