@@ -1,8 +1,11 @@
 const Deck = require('./Deck');
 const Hand = require('pokersolver').Hand;
 const sitgo = require('./sitgo');
+const { calculateEquity, COMEBACK_PERCENT } = require('./equity');
 
 const SHOW_MUCK_DURATION = 8000; // el sonu "göster/gösterme" penceresi (herkese aynı anda)
+const ALL_IN_PAUSE = 2500;       // all-in'de eller açıldıktan sonra ilk karta kadar bekleme
+const RUNOUT_STEP = 4000;        // all-in'de masaya açılan kartlar arasındaki bekleme
 const NEXT_HAND_DELAY = 5000;    // pencere kapandıktan sonra yeni ele kadar bekleme
 const MAX_IDLE_DURATION = 10 * 60 * 1000; // moladaki / çipi biten oyuncu koltuğu en fazla bu kadar tutar
 const DISCONNECTED_TURN_DURATION = 5000; // turnuvada bağlantısı kopan oyuncunun sırası masayı bekletmesin
@@ -51,6 +54,7 @@ class PokerTable {
         this.lastRaiseSize = bigBlind; // son tam raise artışı (min-raise hesabı için)
         this.handNumber = 0;       // bayat timer'ları geçersiz kılmak için
         this.runoutTimer = null;
+        this.equities = new Map(); // all-in sonrası kazanma yüzdeleri: userId -> yüzde
 
         // El sonu "göster/gösterme" penceresi (herkese aynı anda)
         this.showMuckTimer = null;
@@ -612,8 +616,10 @@ class PokerTable {
         this.results = [];
         this.betToMatch = 0;
         this.lastRaiseSize = this.bigBlind;
+        this.equities = new Map();
 
         this.players.forEach(player => {
+            player.lowestEquity = null;
             player.handStartChips = player.chips; // turnuvada aynı elde elenenleri sıralamak için
             player.currentBet = 0;
             player.hasActed = false;
@@ -832,7 +838,22 @@ class PokerTable {
         }, delay);
     }
 
-    // Otomatik kart açma döngüsü (5 saniye arayla)
+    // Bahis bitti, masaya kart gelecek: elde kalanların kartları açılır (standart all-in kuralı)
+    // ve kazanma yüzdeleri hesaplanır. Her yeni kartta yeniden çağrılır.
+    _updateEquities() {
+        const contenders = this.players.filter(p => p.status === 'playing' || p.status === 'all-in');
+        contenders.forEach(p => {
+            [0, 1].forEach(i => { if (!p.revealedCards.includes(i)) p.revealedCards.push(i); });
+        });
+        // Çekilenlerin yalnız masaya açtığı kartlar hesaba katılır; kapalı kart bilgisi sızmaz
+        const shown = this.players.filter(p => !contenders.includes(p))
+            .flatMap(p => p.revealedCards.map(i => p.cards[i])).filter(Boolean);
+        const percents = calculateEquity(contenders.map(p => p.cards), this.communityCards, shown);
+        this.equities = new Map(contenders.map((p, i) => [p.id, percents[i]]));
+        contenders.forEach((p, i) => { p.lowestEquity = Math.min(p.lowestEquity ?? 100, percents[i]); });
+    }
+
+    // Otomatik kart açma döngüsü
     startAutoRunout() {
         this.clearTurnTimer();
         this.currentTurnIndex = -1; // runout sırasında kimse hamle yapamaz
@@ -842,12 +863,19 @@ class PokerTable {
             return;
         }
 
-        this.advanceToNextStreet(true); // true = auto mode
-        if (this.updateCallback) this.updateCallback();
-
-        if (this.gameState !== 'finished' && this.gameState !== 'waiting') {
-            this._scheduleRunout(5000);
+        // İlk adım: masaya kart açmadan önce eller ve yüzdeler görünsün
+        if (this.equities.size === 0 && this.communityCards.length < 5) {
+            this._updateEquities();
+            if (this.updateCallback) this.updateCallback();
+            this._scheduleRunout(ALL_IN_PAUSE);
+            return;
         }
+
+        this.advanceToNextStreet(true); // true = auto mode
+        const running = this._handActive();
+        if (running) this._updateEquities();
+        if (this.updateCallback) this.updateCallback();
+        if (running) this._scheduleRunout(RUNOUT_STEP);
     }
 
     advanceToNextStreet(isAuto = false) {
@@ -1003,6 +1031,9 @@ class PokerTable {
                 revealed: p.revealedCards, // canlı referans: pencere kapanana dek açılanlar eklenir
                 hand: reason === 'Showdown' && p.status !== 'folded' ? p.handDescription : '',
                 folded: p.status === 'folded',
+                allIn: p.status === 'all-in',
+                // Şansı çok düşmüşken eli kazandı (yalnız yan potu alan sayılmaz)
+                comeback: p.lowestEquity !== null && p.lowestEquity <= COMEBACK_PERCENT && this.equities.get(p.id) > 0,
                 voluntary: !!p.voluntary,
                 won: this.results.find(r => r.id === p.id)?.amount || 0,
                 net: (payouts.get(p.id) || 0) - p.totalInvested
@@ -1022,6 +1053,7 @@ class PokerTable {
     endGame(winnerNames, reason, payouts = new Map()) {
         this.gameState = 'finished';
         this._buildHandRecord(reason, payouts);
+        this.equities = new Map();
         // Pot dağıtıldı: artık kimsenin ortada çipi yok (bakiye = kasa + yığın + totalInvested).
         this.players.forEach(p => { p.totalInvested = 0; });
         this._applyPendingTopUps();
@@ -1233,6 +1265,7 @@ class PokerTable {
                 disconnected: !!p.disconnected,
                 sitOut: !!p.sitOut,
                 timeBank: p.timeBank,
+                equity: this.equities.get(p.id) ?? null, // all-in kazanma yüzdesi
                 treat: p.treat || null, // 🍵🥛 koltukta duran son ısmarlama (kalkana kadar)
                 // Kartlar public state'te asla açık gitmez; gösterim revealedCards kanalından.
                 cards: [],

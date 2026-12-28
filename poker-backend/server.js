@@ -32,6 +32,7 @@ const { buildLobbyList } = require('./game/lobbyList');
 const { chipCol, persistSeat, persistTable, chargeTreat, withUserLock } = require('./game/bankroll');
 const { seatOrQueue } = require('./game/seating');
 const { recordHand } = require('./game/handHistory');
+const { awardBadges } = require('./game/badges');
 const { startTournament, finishTournament, recoverTournaments } = require('./game/tournamentStore');
 const safeOn = require('./game/safeOn');
 const { resolveSession, userRoom } = require('./middleware/session');
@@ -106,6 +107,9 @@ const io = new Server(server, { cors: { origin: CORS_ORIGIN, methods: ["GET", "P
 // HTTP route'lar (ör. masa silme) io'ya req.app.get('io') ile erişir.
 app.set('io', io);
 
+// Hızlı emojiler: poker-frontend/src/reactions.js ile aynı liste
+const REACTIONS = ['👍', '👏', '😂', '😮', '😭', '😡', '🔥', '🍀'];
+
 // 🍵🥛 Ismarlanabilir öğeler ve normal çip bedelleri (frontend src/treats.js ile uyumlu).
 // Turnuva masasında oturulsa bile bedel HER ZAMAN normal çip (User.chips) ile ödenir;
 // turnuva çipine dokunulmaz.
@@ -162,11 +166,17 @@ function getOrCreateTable(tableId) {
                 io.to(`table_${key}`).emit('tournamentEvent', event);
                 if (event.type === 'finished') {
                     finishTournament({ id: event.id, currency: chipCol(pokerTable), places: event.places })
+                        .then(() => awardBadges(event.places).then(announceBadges)
+                            .catch(error => console.error(`Turnuva #${event.id} rozetleri yazılamadı:`, error)))
                         .catch(error => console.error(`Turnuva #${event.id} ödülleri yazılamadı (açılışta iade edilecek):`, error));
                 }
             };
         }
-        pokerTable.onHandRecorded = (record) => recordHand(pokerTable, record);
+        // 🎖️ Yeni rozetleri masadaki herkese duyur
+        const announceBadges = (earned) => {
+            if (earned.length > 0) io.to(`table_${key}`).emit('badgesEarned', earned);
+        };
+        pokerTable.onHandRecorded = (record) => recordHand(pokerTable, record).then(announceBadges);
         return pokerTable;
     });
 }
@@ -282,6 +292,18 @@ io.on('connection', (socket) => {
         const entry = table.addChatMessage(socket.user, text);
         if (!entry) return;
         io.to(`table_${table.id}`).emit('chatMessage', entry);
+    });
+
+    // 😀 Hızlı emoji: gönderenin koltuğunun üstünde birkaç saniye görünür (kaydedilmez).
+    on('sendReaction', ({ tableId, emoji } = {}) => {
+        if (!REACTIONS.includes(emoji)) return;
+        const table = getTable(tableId);
+        if (!table || String(socket.tableId) !== String(tableId)) return;
+        if (!table.players.some(p => p.id === socket.user.id && !p.left)) return; // izleyicinin koltuğu yok
+        const now = Date.now();
+        if (socket.lastReactionAt && now - socket.lastReactionAt < 1000) return;
+        socket.lastReactionAt = now;
+        io.to(`table_${table.id}`).emit('reaction', { id: `${now}-${socket.user.id}`, userId: socket.user.id, emoji });
     });
 
     // 🍵 ISMARLAMA: masada oturan bir oyuncuya (ya da kendine) çay/ayran gönder.

@@ -53,7 +53,7 @@ async function setup(count, { chips = 3000, ...options } = {}) {
 // Sahte saat DB işlemlerini durdurmasın diye yalnız motor oynanırken açılır
 const freeze = (t) => t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
 const nextHand = (t) => { t.mock.timers.tick(SHOW_MUCK_DURATION); t.mock.timers.tick(NEXT_HAND_DELAY); };
-const runout = (t) => { for (let i = 0; i < 3; i++) t.mock.timers.tick(5000); };
+const runout = (t) => { for (let i = 0; i < 4; i++) t.mock.timers.tick(5000); };
 const act = (table, action, amount) => {
     const result = table.handleAction(table.players[table.currentTurnIndex].id, action, amount);
     assert.strictEqual(result.success, true, result.message);

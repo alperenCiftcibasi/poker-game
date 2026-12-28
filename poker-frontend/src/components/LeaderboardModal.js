@@ -1,5 +1,8 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import Avatar from './Avatar';
+import { SERVER_URL } from '../config';
+
+const signed = (n) => (n > 0 ? `+${n}` : n < 0 ? `−${Math.abs(n)}` : '0');
 
 // Hem normal (🏆 / chips / 🍪) hem turnuva (🏅 / tournamentChips / 💎) lider tablosunu render eder.
 // title: modal başlığı, chipField: her oyuncuda okunacak alan, icon: çip ikonu.
@@ -10,8 +13,29 @@ function LeaderboardModal({
   title = '🏆 Lider Tablosu',
   chipField = 'chips',
   icon = '🍪',
+  token,
+  type = 'normal', // haftalık tabloda sayılan çip türü
 }) {
+  const [tab, setTab] = useState('total'); // 'total' | 'week'
+  const [weekly, setWeekly] = useState(null); // { players, lastWinner }
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!show || tab !== 'week') return;
+    let cancelled = false;
+    setWeekly(null);
+    setError('');
+    fetch(`${SERVER_URL}/api/stats/weekly?type=${type}`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(res => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.json(); })
+      .then(data => { if (!cancelled) setWeekly(data); })
+      .catch(() => { if (!cancelled) setError('Haftalık tablo yüklenemedi. Lütfen tekrar deneyin.'); });
+    return () => { cancelled = true; };
+  }, [show, tab, type, token]);
+
   if (!show) return null;
+
+  const isWeek = tab === 'week';
+  const rows = isWeek ? weekly?.players : leaderboardData;
 
   return (
     <div className="modal-overlay" onClick={onClose}>
@@ -21,22 +45,37 @@ function LeaderboardModal({
           <button className="modal-close-btn" onClick={onClose}>✕</button>
         </div>
 
+        <div className="leaderboard-tabs">
+          <button className={isWeek ? '' : 'active'} onClick={() => setTab('total')}>Toplam çip</button>
+          <button className={isWeek ? 'active' : ''} onClick={() => setTab('week')}>Bu hafta</button>
+        </div>
+
         <div className="leaderboard-list">
-          {!leaderboardData ? (
+          {isWeek && (
+            <p className="leaderboard-note">
+              Pazartesiden beri masalarda kazanılan ve kaybedilen çip. Sit &amp; Go dahil değil.
+              {weekly?.lastWinner && (
+                <><br />👑 Geçen haftanın birincisi: <strong>{weekly.lastWinner.username}</strong> ({signed(weekly.lastWinner.net)} {icon})</>
+              )}
+            </p>
+          )}
+          {isWeek && error ? (
+            <p className="no-data">{error}</p>
+          ) : !rows ? (
             <p className="no-data">Veri yükleniyor...</p>
-          ) : leaderboardData.length === 0 ? (
-            <p className="no-data">Henüz oyuncu bulunmuyor.</p>
+          ) : rows.length === 0 ? (
+            <p className="no-data">{isWeek ? 'Bu hafta henüz el oynanmadı.' : 'Henüz oyuncu bulunmuyor.'}</p>
           ) : (
             <table className="leaderboard-table">
               <thead>
                 <tr>
                   <th>Sıra</th>
                   <th>Oyuncu</th>
-                  <th>Chip</th>
+                  <th>{isWeek ? 'Kâr / zarar' : 'Chip'}</th>
                 </tr>
               </thead>
               <tbody>
-                {leaderboardData.map((player, index) => (
+                {rows.map((player, index) => (
                   <tr key={player.id} className={index < 3 ? `rank-${index + 1}` : ''}>
                     <td className="rank-cell">
                       {index === 0 && '🥇'}
@@ -50,7 +89,10 @@ function LeaderboardModal({
                         {player.username}
                       </span>
                     </td>
-                    <td className="chips-cell">{player[chipField]} {icon}</td>
+                    <td className="chips-cell">
+                      {isWeek ? signed(player.net) : player[chipField]} {icon}
+                      {isWeek && <small>{player.hands} el</small>}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -134,9 +176,15 @@ const styles = `
     transform: rotate(90deg);
   }
 
+  .leaderboard-tabs { display: flex; gap: 8px; padding: 12px 20px 0; }
+  .leaderboard-tabs button { flex: 1; padding: 9px 12px; border-radius: 6px; border: 1px solid #46627f; background: #34495e; color: #ecf0f1; font-size: 14px; font-weight: bold; cursor: pointer; }
+  .leaderboard-tabs button.active { background: #2980b9; border-color: #2980b9; }
+  .leaderboard-note { margin: 0 0 8px; color: #bdc3c7; font-size: 14px; line-height: 1.6; text-align: left; }
+  .leaderboard-table .chips-cell small { display: block; font-size: 12px; font-weight: normal; color: #ecf0f1; }
+
   .leaderboard-list {
-    padding: 20px;
-    max-height: calc(80vh - 80px);
+    padding: 14px 20px 20px;
+    max-height: calc(80vh - 135px);
     overflow-y: auto;
   }
 

@@ -15,6 +15,7 @@ import GameLog from './table/GameLog';
 import ChatPanel from './table/ChatPanel';
 import HandBanners from './table/HandBanners';
 import SettingsPanel from './table/SettingsPanel';
+import ReactionPicker from './table/ReactionPicker';
 import TeaFlight from './table/TeaFlight';
 import TournamentBar from './table/TournamentBar';
 import { getSeatPositions, assignSeats } from './table/seatLayout';
@@ -34,7 +35,8 @@ function TablePage({
   tableState, myCards, myHandRank, myComboCards, myInfo, onAction, onStartGame, onSit, onLeave, onGoLobby,
   tournamentNotice, seatInfo, onOpenTopUp, onCancelTopUp, onSitOut, onUseTimeBank,
   onRevealCards, onShowMuckDecision, revealMessages, activeProposal, voteResult,
-  onProposeSettingChange, onVote, gameLog, chatMessages, onSendChat, onOpenTreat, teaAnims, avatarVersion
+  onProposeSettingChange, onVote, gameLog, chatMessages, onSendChat, onOpenTreat, teaAnims, avatarVersion,
+  reactions = {}, onSendReaction, badgeNotices
 }) {
   const [timeLeft, setTimeLeft] = useState(0);
   const [showSettingsPanel, setShowSettingsPanel] = useState(false);
@@ -190,6 +192,7 @@ function TablePage({
           chipIcon={chipEmoji}
           isPendingLeave={isPendingLeave}
           revealMessages={revealMessages}
+          badgeNotices={badgeNotices}
           activeProposal={activeProposal}
           amISitting={amISitting}
           myInfo={myInfo}
@@ -239,6 +242,7 @@ function TablePage({
                 isWinner={gameState === 'finished' && !!p && winners.includes(p.username)}
                 avatarVersion={p && p.id === myInfo.id ? avatarVersion : undefined}
                 chipIcon={chipEmoji}
+                reaction={p ? reactions[p.id] : null}
                 onOpenTreat={onOpenTreat}
                 treat={p && !(teaAnims || []).some(t => t.toId === p.id) ? (p.treat || null) : null}
               />
@@ -387,6 +391,7 @@ function TablePage({
               {showSettingsPanel ? 'Paneli Kapat' : '⚙️ Masa Ayarları'}
             </button>
           )}
+          {amISitting && !myPlayer.left && <ReactionPicker onSend={onSendReaction} />}
           <button className={`pk-ctrl-btn log ${showLog ? 'active' : ''}`} onClick={() => setShowLog(s => !s)}>
             {showLog ? '📜 Logu Gizle' : '📜 Oyun Akışı'}
           </button>

@@ -62,6 +62,7 @@ test('bankChips: masa çipi + kasa = toplam bakiye korunur', (t) => {
     // p1 (AA) all-in, p2 call → p1 kazanır
     table.handleAction(1, 'raise', 1000);
     table.handleAction(2, 'call');
+    t.mock.timers.tick(5000); // eller açıldı → flop
     t.mock.timers.tick(5000);
     t.mock.timers.tick(5000);
     t.mock.timers.tick(5000);

@@ -18,7 +18,7 @@ const SUIT_ICONS = { hearts: '♥', diamonds: '♦', clubs: '♣', spades: '♠'
 
 // Masanın üstündeki tüm bilgi/olay banner'ları (kazanan, ayrılma, kart açma, oylama, oylama sonucu)
 function HandBanners({
-  gameState, winners, results = [], chipIcon = '🍪', isPendingLeave, revealMessages,
+  gameState, winners, results = [], chipIcon = '🍪', isPendingLeave, revealMessages, badgeNotices = [],
   activeProposal, amISitting, myInfo, players, voteResult, onVote, settingLabels
 }) {
   const hasVoted = activeProposal && activeProposal.votes && activeProposal.votes[myInfo?.id];
@@ -37,6 +37,10 @@ function HandBanners({
           ))}
         </div>
       )}
+
+      {badgeNotices.map(n => (
+        <div key={n.key} className="pk-banner badge" role="status">🎖️ {n.text}</div>
+      ))}
 
       {isPendingLeave && gameState !== 'finished' && (
         <div className="pk-banner alert">⏳ Ayrılma isteği alındı. Tur sonunda kalkacaksınız.</div>

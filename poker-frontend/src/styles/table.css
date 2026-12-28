@@ -214,6 +214,34 @@
 .pk-treat-btn:hover { opacity: 1; transform: scale(1.2); background: rgba(0,0,0,0.7); }
 .pk-treat-btn:active { transform: scale(0.95); }
 
+/* 🎲 All-in kazanma yüzdesi */
+.pk-seat-equity { margin: 2px auto 0; width: fit-content; padding: 1px 8px; border-radius: 10px; background: #c0392b; color: #fff; font-size: 13px; font-weight: bold; }
+.pk-seat-equity.high { background: #1e8449; }
+
+/* 😀 Hızlı emoji: koltuğun üstünde belirir, yükselip kaybolur (App.js 3,5 sn sonra kaldırır) */
+.pk-reaction {
+  position: absolute; left: 50%; top: 0; z-index: 25; pointer-events: none;
+  font-size: clamp(30px, 5vw, 44px); line-height: 1;
+  filter: drop-shadow(0 3px 6px rgba(0,0,0,0.6));
+  animation: pk-reaction 3.5s ease-out forwards;
+}
+@keyframes pk-reaction {
+  0%   { opacity: 0; transform: translate(-50%, 0) scale(0.4); }
+  10%  { opacity: 1; transform: translate(-50%, -30%) scale(1.25); }
+  20%  { transform: translate(-50%, -30%) scale(1); }
+  80%  { opacity: 1; transform: translate(-50%, -45%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -90%) scale(1); }
+}
+.pk-reaction-picker { position: relative; }
+.pk-reaction-list {
+  position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 30;
+  display: grid; grid-template-columns: repeat(4, 44px); gap: 4px; padding: 6px;
+  background: #22313f; border: 1px solid rgba(255,255,255,0.2); border-radius: 10px; box-shadow: 0 6px 18px rgba(0,0,0,0.5);
+}
+.pk-reaction-list button { height: 44px; padding: 0; border: none; border-radius: 8px; background: none; font-size: 26px; cursor: pointer; }
+.pk-reaction-list button:hover { background: rgba(255,255,255,0.15); }
+@media (prefers-reduced-motion: reduce) { .pk-reaction { animation: none; transform: translate(-50%, -30%); } }
+
 /* 🍵 Uçan çay katmanı: koltukların üstünde, tıklamayı engellemez */
 .pk-tea-layer { position: absolute; inset: 0; pointer-events: none; z-index: 20; }
 
@@ -304,6 +332,8 @@
 .pk-ctrl-btn.topup.urgent { background: #27ae60; box-shadow: 0 0 10px rgba(46,204,113,0.6); }
 .pk-ctrl-btn.sitout { background: #5d4e60; }
 .pk-ctrl-btn.settings { background: #8e44ad; }
+.pk-ctrl-btn.reaction { background: #7d5a1a; }
+.pk-ctrl-btn.reaction.active { background: #a87a24; }
 .pk-ctrl-btn.lobby { background: #34495e; }
 .pk-ctrl-btn.log { background: #16613f; }
 .pk-ctrl-btn.log.active { background: #1f8a5a; box-shadow: 0 0 10px rgba(46,204,113,0.4); }

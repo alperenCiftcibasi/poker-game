@@ -1,9 +1,11 @@
 // 📊 Biten ellerin kaydı, oyuncu istatistikleri ve el geçmişi sorguları.
 
-const { Op } = require('sequelize');
+const { Op, col, fn } = require('sequelize');
 const Hand = require('../models/Hand');
 const HandPlayer = require('../models/HandPlayer');
 const PlayerStat = require('../models/PlayerStat');
+const User = require('../models/User');
+const { awardBadges } = require('./badges');
 
 Hand.hasOne(HandPlayer, { as: 'me', foreignKey: 'handId', constraints: false });
 
@@ -44,13 +46,17 @@ async function writeHand(info, record) {
 }
 
 // Kayıtlar sırayla yazılır: iki masa aynı anda bitse de istatistikler birbirini ezmez.
-// Oyunu bekletmez; hata yalnız o elin geçmişini etkiler.
+// Oyunu bekletmez; hata yalnız o elin geçmişini etkiler. Bu elde kazanılan rozetleri döner.
 let queue = Promise.resolve();
 function recordHand(table, record) {
     const info = { tableName: table.name || `Masa #${table.id}`, currency: currencyOf(table) };
     queue = queue
         .then(() => writeHand(info, record))
-        .catch(error => console.error(`[Masa ${table.id}] El geçmişi kaydedilemedi:`, error));
+        .then(() => awardBadges(record.players))
+        .catch(error => {
+            console.error(`[Masa ${table.id}] El geçmişi veya rozetler kaydedilemedi:`, error);
+            return [];
+        });
     return queue;
 }
 
@@ -110,6 +116,49 @@ function toPublicPlayer(p, viewerId) {
     };
 }
 
+// Haftanın başlangıcı: pazartesi 00:00, Türkiye saati (yıl boyu UTC+3)
+const TR_OFFSET = 3 * 60 * 60 * 1000;
+const WEEK = 7 * 24 * 60 * 60 * 1000;
+function weekStart(now = new Date()) {
+    const local = new Date(now.getTime() + TR_OFFSET);
+    const daysSinceMonday = (local.getUTCDay() + 6) % 7;
+    return new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate() - daysSinceMonday) - TR_OFFSET);
+}
+
+// Verilen aralıkta oynanan ellerin oyuncu başına kâr/zararı, çoktan aza.
+async function netBetween(currency, from, to) {
+    const rows = await Hand.findAll({
+        attributes: [
+            [col('me.userId'), 'userId'],
+            [fn('SUM', col('me.net')), 'net'],
+            [fn('COUNT', col('me.handId')), 'hands']
+        ],
+        where: { currency, createdAt: { [Op.gte]: from, [Op.lt]: to } },
+        include: [{ model: HandPlayer, as: 'me', attributes: [], required: true }],
+        group: [col('me.userId')],
+        raw: true
+    });
+    const users = await User.findAll({ where: { id: rows.map(r => r.userId) }, attributes: ['id', 'username'] });
+    const names = new Map(users.map(u => [u.id, u.username]));
+    return rows
+        .filter(r => names.has(r.userId)) // silinen hesaplar listelenmez
+        .map(r => ({ id: r.userId, username: names.get(r.userId), net: Number(r.net), hands: Number(r.hands) }))
+        .sort((a, b) => b.net - a.net);
+}
+
+// 📅 Bu haftanın sıralaması + geçen haftanın birincisi
+async function getWeeklyLeaderboard(currency, now = new Date()) {
+    const start = weekStart(now);
+    const [current, previous] = await Promise.all([
+        netBetween(currency, start, new Date(start.getTime() + WEEK)),
+        netBetween(currency, new Date(start.getTime() - WEEK), start)
+    ]);
+    return {
+        players: current.slice(0, 20),
+        lastWinner: previous.length > 0 && previous[0].net > 0 ? previous[0] : null
+    };
+}
+
 async function pruneHands(now = new Date()) {
     const cutoff = new Date(now.getTime() - HISTORY_DAYS * 24 * 60 * 60 * 1000);
     const newestOld = await Hand.max('id', { where: { createdAt: { [Op.lt]: cutoff } } });
@@ -118,4 +167,4 @@ async function pruneHands(now = new Date()) {
     return Hand.destroy({ where: { id: { [Op.lte]: newestOld } } });
 }
 
-module.exports = { recordHand, getStats, listHands, pruneHands, HISTORY_DAYS, PAGE_SIZE };
+module.exports = { recordHand, getStats, listHands, getWeeklyLeaderboard, weekStart, pruneHands, HISTORY_DAYS, PAGE_SIZE };

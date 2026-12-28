@@ -101,7 +101,7 @@ Sadece admin kullanıcıların erişebildiği panel:
 - ✅ **Ek süre**: oturuş başına 4 kez +15 sn.
 - ✅ **Ön seçim**: sıra gelmeden Check/Fold, Check veya Call işaretleme. Biri artırırsa Check/Call, yeni kart açılırsa hepsi düşer.
 - ✅ Süre dolunca: bahis yoksa **auto-check**, varsa **auto-fold**.
-- ✅ **Otomatik açılım (runout)**: herkes all-in olduğunda kartlar 5 sn aralıkla otomatik açılır.
+- ✅ **Otomatik açılım (runout)**: herkes all-in olduğunda eller açılır, masadaki kartlar 4 sn aralıkla gelir.
 - ✅ Herkes çekilince el anında biter, pot tek kalana gider.
 - ✅ **Otomatik yeni el**: kart gösterme penceresi (en fazla 8 sn) kapandıktan 5 sn sonra.
 - ✅ **El sonucu**: kazananın aldığı çip ve kartları açıldıysa eli, masada ve logda gösterilir.
@@ -144,7 +144,7 @@ Masadaki oyuncular her an ayar değişikliği önerebilir; el sürerken kabul ed
 - ✅ **Kasa / masa ayrımı**: buy-in kadar masaya, kalan kasada (`bankChips`) tutulur.
 - ✅ Buy-in **min/max ve bakiye sınırlarıyla** doğrulanır (istemci + sunucu).
 - ✅ **Günlük çip yenileme** (Türkiye saatiyle 00:00; sunucu uykudaysa uyanınca): çipi 3000'in altındakiler 3000'e tamamlanır, masada oturanlar dahil.
-- ✅ **Lider tablosu** (🏆): en zengin 20 oyuncu.
+- ✅ **Lider tablosu** (🏆): en zengin 20 oyuncu; "Bu hafta" sekmesinde pazartesiden beri nakit masalardaki kâr/zarar ve geçen haftanın birincisi.
 - ✅ **Çip ekleme (rebuy)**: otururken kasadan masaya; elin içindeyken istenirse el bitince uygulanır, masa üst sınırını aşamaz.
 - ❌ Rake (komisyon) yok.
 
@@ -153,6 +153,11 @@ Masadaki oyuncular her an ayar değişikliği önerebilir; el sürerken kabul ed
 ### İstatistik & El Geçmişi (📊)
 - ✅ **Kişisel istatistik**: oynanan/kazanılan el, kâr-zarar, en büyük kazanç, showdown başarısı, ele girme oranı (normal çip, turnuva çipi ve Sit & Go ayrı, kalıcı).
 - ✅ **El geçmişi**: son 30 günün elleri, sokak sokak aksiyonlarla. Rakibin açmadığı kartlar gösterilmez.
+- ✅ **Rozetler**: 14 başarı rozeti (el sayısı, kazançlar, özel eller, all-in, Sit & Go); yeni kazanılan rozet masada duyurulur.
+
+### Masada Eğlence
+- ✅ **All-in yüzdeleri**: bahis bitip masaya kart kaldıysa eller açılır, her kartta kazanma olasılığı güncellenir.
+- ✅ **Hızlı emojiler** (😀): oturan oyuncunun koltuğunun üstünde birkaç saniye görünür.
 
 ---
 
@@ -230,7 +235,7 @@ Aşağıdakiler bilinçli birer eksik/gelecek adım; öncelik sana kalmış:
 
 ## 14. Test Kapsamı
 
-- **94 test** (`node --test`), tümü geçiyor.
+- **103 test** (`node --test`), tümü geçiyor.
 - Kapsanan senaryolar: side pot dağıtımı, all-in kırpma, min-raise, heads-up blind pozisyonları, süre dolması (check/fold), beraberlik, küsurat chip, fold ile gizli kart, showdown açılışı, kart sızıntısı engeli, kimlik/disconnect/buy-in, bakiye korunumu, el geçmişi, Sit & Go (eleme, ödül, iade).
 
 ---

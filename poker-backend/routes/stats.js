@@ -1,7 +1,8 @@
 const express = require('express');
 const verifyToken = require('../middleware/authMiddleware');
-const { getStats, listHands } = require('../game/handHistory');
+const { getStats, listHands, getWeeklyLeaderboard } = require('../game/handHistory');
 const { getTournamentStats } = require('../game/tournamentStore');
+const { listBadges } = require('../game/badges');
 
 const router = express.Router();
 
@@ -29,6 +30,26 @@ router.get('/hands', verifyToken, async (req, res) => {
         ));
     } catch (error) {
         console.error('El Geçmişi Hatası:', error);
+        res.status(500).json({ message: 'Sunucu hatası oluştu.' });
+    }
+});
+
+// 🎖️ Rozetlerim (kazanılmayanlar dahil)
+router.get('/badges', verifyToken, async (req, res) => {
+    try {
+        res.status(200).json(await listBadges(req.user.id));
+    } catch (error) {
+        console.error('Rozet Hatası:', error);
+        res.status(500).json({ message: 'Sunucu hatası oluştu.' });
+    }
+});
+
+// 📅 Haftalık lider tablosu: nakit masalardaki kâr/zarar
+router.get('/weekly', verifyToken, async (req, res) => {
+    try {
+        res.status(200).json(await getWeeklyLeaderboard(req.query.type === 'tournament' ? 'tournament' : 'normal'));
+    } catch (error) {
+        console.error('Haftalık Tablo Hatası:', error);
         res.status(500).json({ message: 'Sunucu hatası oluştu.' });
     }
 });

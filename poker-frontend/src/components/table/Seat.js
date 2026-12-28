@@ -21,7 +21,7 @@ function statusBadge(player, gameState) {
 function Seat({
   position, player, isMe, isMyId, isCurrentTurn, timeLeft, turnDuration,
   gameState, faceCards, highlightKeys, isWinner, avatarVersion, chipIcon = '🍪',
-  onOpenTreat, treat = null
+  onOpenTreat, treat = null, reaction = null
 }) {
   const wrapperStyle = { left: `${position.left}%`, top: `${position.top}%` };
 
@@ -91,6 +91,7 @@ function Seat({
             />
           )}
         </div>
+        {reaction && <span key={reaction.id} className="pk-reaction" role="img" aria-label={`${player.username}: ${reaction.emoji}`}>{reaction.emoji}</span>}
         {player.isDealer && <span className="pk-badge dealer" title="Dealer">D</span>}
         {player.isSB && <span className="pk-badge sb" title="Small Blind">SB</span>}
         {player.isBB && <span className="pk-badge bb" title="Big Blind">BB</span>}
@@ -117,6 +118,9 @@ function Seat({
       <div className="pk-seat-plate">
         <div className="pk-seat-name">{player.username}{isMyId ? ' (Siz)' : ''}</div>
         <div className="pk-seat-stack">{player.chips} {chipIcon}</div>
+        {player.equity != null && (
+          <div className={`pk-seat-equity ${player.equity >= 50 ? 'high' : ''}`} title="Eli kazanma olasılığı">%{player.equity}</div>
+        )}
         {badge && <div className={`pk-seat-status ${badge.cls}`}>{badge.text}</div>}
         {isCurrentTurn && <div className={`pk-seat-timer ${danger ? 'danger' : ''}`}>⏳ {timeLeft}s</div>}
       </div>

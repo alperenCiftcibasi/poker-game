@@ -18,7 +18,7 @@ function makeTable(t, seats, deal = seats.length === 2 ? DEAL_2P : DEAL_3P) {
 }
 const total = (table) => table.players.reduce((s, p) => s + p.chips + p.bankChips, 0) + table.pot;
 const nextHand = (t) => { t.mock.timers.tick(SHOW_MUCK_DURATION); t.mock.timers.tick(NEXT_HAND_DELAY); };
-const runout = (t) => { for (let i = 0; i < 3; i++) t.mock.timers.tick(5000); };
+const runout = (t) => { for (let i = 0; i < 4; i++) t.mock.timers.tick(5000); };
 
 // --- Çip ekleme ---
 

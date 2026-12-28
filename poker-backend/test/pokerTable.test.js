@@ -238,7 +238,12 @@ test('Herkes all-in: otomatik açılım, aksiyonlar reddedilir, kazanan doğru',
     assert.strictEqual(table.handleAction(1, 'raise', 100).success, true); // SB all-in
     assert.strictEqual(table.handleAction(2, 'call').success, true);        // BB all-in call
 
-    // Runout başladı: flop hemen açılır, kimse hamle yapamaz
+    // Runout başladı: önce eller açılır ve yüzdeler görünür, kimse hamle yapamaz
+    assert.strictEqual(table.gameState, 'pre-flop');
+    const shown = table.getPublicState().players;
+    assert.ok(shown.every(p => p.revealedCards.length === 2));
+    assert.ok(shown[0].equity > 75 && shown[0].equity + shown[1].equity === 100, 'AA, KK önünde favori');
+    t.mock.timers.tick(5000);
     assert.strictEqual(table.gameState, 'flop');
     assert.strictEqual(table.communityCards.length, 3);
     assert.strictEqual(table.currentTurnIndex, -1);
@@ -271,6 +276,7 @@ test('Side pot: 100/500/1000 stack üçlü all-in doğru dağıtılır', (t) => 
     assert.strictEqual(table.handleAction(2, 'raise', 500).success, true);
     assert.strictEqual(table.handleAction(3, 'raise', 1000).success, true);
 
+    t.mock.timers.tick(5000); // eller açıldı → flop
     t.mock.timers.tick(5000);
     t.mock.timers.tick(5000);
     t.mock.timers.tick(5000);
@@ -355,13 +361,11 @@ test('Fold ile kazanınca kazananın kartları gizli kalır', (t) => {
 
 test('Showdown: kazanan otomatik açılır, kaybeden seçim yapar', (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
-    const table = makeTable({ stacks: [100, 100], deal: DEAL_2P });
+    const table = makeTable({ stacks: [500, 500], deal: DEAL_2P });
     table.startGame();
-    table.handleAction(1, 'raise', 100);
-    table.handleAction(2, 'call');
-    t.mock.timers.tick(5000); // turn
-    t.mock.timers.tick(5000); // river
-    t.mock.timers.tick(5000); // showdown
+    table.handleAction(1, 'call');
+    table.handleAction(2, 'check');
+    for (let i = 0; i < 3; i++) { table.handleAction(2, 'check'); table.handleAction(1, 'check'); }
 
     assert.strictEqual(table.gameState, 'finished');
     let state = table.getPublicState();
@@ -468,6 +472,7 @@ test('All-in call: yetersiz chip ile call stack kadar öder', (t) => {
     assert.strictEqual(table.players[2].totalInvested, 50);
 
     // p1'in karşılıksız 150'si showdown'da iade edilmeli
+    t.mock.timers.tick(5000); // eller açıldı → flop
     t.mock.timers.tick(5000);
     t.mock.timers.tick(5000);
     t.mock.timers.tick(5000);

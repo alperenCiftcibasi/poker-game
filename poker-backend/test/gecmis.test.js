@@ -29,7 +29,7 @@ function makeTable(t, stacks, { type = 'normal' } = {}) {
     return table;
 }
 const closeWindow = (t) => t.mock.timers.tick(PokerTable.SHOW_MUCK_DURATION);
-const runout = (t) => { for (let i = 0; i < 3; i++) t.mock.timers.tick(5000); };
+const runout = (t) => { for (let i = 0; i < 4; i++) t.mock.timers.tick(5000); };
 
 // p1 100 ile all-in, p2 görür, p3 fold → p1 kazanır (pot 100+100)
 function playShowdown(t, options) {
@@ -76,7 +76,17 @@ test('Masa kapatılırsa bitmiş el kaydedilir, yarım kalan el kaydedilmez', (t
 });
 
 test('Geçmişte rakibin açılmayan kartı ve eli asla gönderilmez', async (t) => {
-    const table = playShowdown(t);
+    // Bahis river'da bitiyor (all-in'de herkesin kartı açılırdı): p2 kaybeder, göstermeyebilir
+    const table = makeTable(t, [500, 500, 500]);
+    table.startGame();
+    table.handleAction(1, 'call');
+    table.handleAction(2, 'call');
+    table.handleAction(3, 'check');
+    table.handleAction(2, 'check');
+    table.handleAction(3, 'fold');
+    table.handleAction(1, 'check');
+    for (let i = 0; i < 2; i++) { table.handleAction(2, 'check'); table.handleAction(1, 'check'); }
+    assert.strictEqual(table.gameState, 'finished');
     closeWindow(t); // p2 göstermedi
     await recordHand(table, table.records[0]);
 

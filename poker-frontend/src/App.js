@@ -58,6 +58,8 @@ function App() {
   const [tournamentNotice, setTournamentNotice] = useState(''); // 🏆 "3. oldunuz" gibi kısa bildirim
   const [gameLog, setGameLog] = useState([]); // Faz 4.4: aksiyon/olay logu
   const [chatMessages, setChatMessages] = useState([]); // Masaya özel yazılı sohbet
+  const [reactions, setReactions] = useState({}); // 😀 userId → { id, emoji } (birkaç saniye görünür)
+  const [badgeNotices, setBadgeNotices] = useState([]); // 🎖️ masada yeni kazanılan rozetler
   const [teaAnims, setTeaAnims] = useState([]); // 🍵 Uçan çay animasyonları (geçici, kendini temizler)
   const [treatTarget, setTreatTarget] = useState(null); // ➕ Ismarlama modalı hedefi: { id, username }
   const [muted, setMuted] = useState(isMuted()); // Faz 5: ses aç/kapa
@@ -304,6 +306,23 @@ function App() {
         addLog('tea', `${t.emoji} ${fromLabel}, ${toLabel} ${t.name.toLowerCase()} ${verb}${costNote}`);
         playSound('tea');
       });
+      newSocket.on('reaction', ({ id, userId, emoji }) => {
+        setReactions(prev => ({ ...prev, [userId]: { id, emoji } }));
+        setTimeout(() => setReactions(prev => {
+          if (prev[userId]?.id !== id) return prev; // bu arada yenisi geldi
+          const { [userId]: _, ...rest } = prev;
+          return rest;
+        }), 3500);
+      });
+      newSocket.on('badgesEarned', (earned) => {
+        const notices = earned.map(e => ({
+          key: `${e.userId}-${e.badges.map(b => b.id).join()}`,
+          text: `${e.userId === myIdRef.current ? 'Rozet kazandınız' : `${e.username} rozet kazandı`}: ${e.badges.map(b => `${b.icon} ${b.name}`).join(', ')}`
+        }));
+        notices.forEach(n => addLog('winner', `🎖️ ${n.text}`));
+        setBadgeNotices(prev => [...prev, ...notices]);
+        setTimeout(() => setBadgeNotices(prev => prev.filter(n => !notices.includes(n))), 7000);
+      });
       // Masa doluyken oturma talebi kuyruğa alındı
       newSocket.on('queued', (data) => {
         addLog('info', `⏳ Masa dolu — oturma sırasına alındınız (sıra #${data?.position ?? '?'}).`);
@@ -348,6 +367,8 @@ function App() {
       setVoteResult(null);
       setGameLog([]);
       setChatMessages([]);
+      setReactions({});
+      setBadgeNotices([]);
       winnerKeyRef.current = '';
       boardLenRef.current = -1;
     }
@@ -555,6 +576,10 @@ function App() {
     }
   };
 
+  const handleSendReaction = (emoji) => {
+    if (socket && tableState) socket.emit('sendReaction', { tableId: tableState.id, emoji });
+  };
+
   // 🍵🥛 Bir oyuncuya (ya da kendine) öğe ısmarla: bedel sunucuda bakiyeden düşülür.
   const handleSendTea = (toUserId, item) => {
     if (socket && tableState) {
@@ -692,12 +717,15 @@ function App() {
         show={showLeaderboard}
         onClose={handleCloseLeaderboard}
         leaderboardData={leaderboardData}
+        token={token}
       />
 
       <LeaderboardModal
         show={showTournamentLeaderboard}
         onClose={handleCloseTournamentLeaderboard}
         leaderboardData={tournamentLeaderboardData}
+        token={token}
+        type="tournament"
         title="🏅 Turnuva Lider Tablosu"
         chipField="tournamentChips"
         icon="💎"
@@ -788,6 +816,9 @@ function App() {
                 onSendChat={handleSendChat}
                 onOpenTreat={handleOpenTreat}
                 teaAnims={teaAnims}
+                reactions={reactions}
+                onSendReaction={handleSendReaction}
+                badgeNotices={badgeNotices}
                 avatarVersion={avatarVersion}
               />
             ) : <div>Yönlendiriliyor...</div>

@@ -70,6 +70,29 @@ function StatsView({ stats, icon, isSitGo }) {
   );
 }
 
+function BadgesView({ badges }) {
+  const count = badges.filter(b => b.earnedAt).length;
+  return (
+    <div>
+      <p className="hist-badge-count">{badges.length} rozetten {count} tanesini kazandınız. Tüm çip türleri sayılır.</p>
+      <div className="hist-badges">
+        {badges.map(b => (
+          <div key={b.id} className={`hist-badge ${b.earnedAt ? 'earned' : ''}`}>
+            <span className="hist-badge-icon" aria-hidden="true">{b.icon}</span>
+            <strong>{b.name}</strong>
+            <small>{b.description}</small>
+            <small>{b.earnedAt
+              ? `✅ ${new Date(b.earnedAt).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', year: 'numeric' })}`
+              : '🔒 Kazanılmadı'}</small>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const TITLES = { stats: 'İstatistiklerim', hands: 'El Geçmişim', badges: 'Rozetlerim' };
+
 function HandDetail({ hand, icon }) {
   const names = Object.fromEntries(hand.players.map(p => [p.id, p.username]));
   return (
@@ -128,10 +151,12 @@ function HandRow({ hand, icon, open, onToggle }) {
 
 // 📊 Kişisel istatistikler + son 30 günün el geçmişi. Normal çip, turnuva çipi ve Sit & Go ayrı gösterilir.
 function HistoryModal({ show, onClose, token }) {
-  const [tab, setTab] = useState('stats'); // 'stats' | 'hands'
+  const [tab, setTab] = useState('stats'); // 'stats' | 'hands' | 'badges'
   const [type, setType] = useState('normal'); // 'normal' | 'tournament' | 'sitgo'
   const [stats, setStats] = useState(null);
   const [hands, setHands] = useState(null);
+  const [badges, setBadges] = useState(null);
+  const [badgesError, setBadgesError] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [openId, setOpenId] = useState(null);
@@ -163,6 +188,17 @@ function HistoryModal({ show, onClose, token }) {
     return () => { cancelled = true; };
   }, [show, type, get]);
 
+  useEffect(() => {
+    if (!show || tab !== 'badges') return;
+    let cancelled = false;
+    setBadges(null);
+    setBadgesError(false);
+    get('badges')
+      .then(data => { if (!cancelled) setBadges(data); })
+      .catch(() => { if (!cancelled) setBadgesError(true); });
+    return () => { cancelled = true; };
+  }, [show, tab, get]);
+
   if (!show) return null;
 
   const icon = TYPE_ICONS[type] || chipIcon(type);
@@ -184,21 +220,25 @@ function HistoryModal({ show, onClose, token }) {
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal-content" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h2>📊 {tab === 'stats' ? 'İstatistiklerim' : 'El Geçmişim'}</h2>
+          <h2>📊 {TITLES[tab]}</h2>
           <button className="modal-close-btn" onClick={onClose} aria-label="Kapat">✕</button>
         </div>
         <div className="hist-tabs">
           <button className={tab === 'stats' ? 'active' : ''} onClick={() => setTab('stats')}>İstatistik</button>
           <button className={tab === 'hands' ? 'active' : ''} onClick={() => setTab('hands')}>El Geçmişi</button>
-          <select value={type} onChange={(e) => setType(e.target.value)} disabled={loadingMore} aria-label="Çip türü">
+          <button className={tab === 'badges' ? 'active' : ''} onClick={() => setTab('badges')}>Rozetler</button>
+          {tab !== 'badges' && <select value={type} onChange={(e) => setType(e.target.value)} disabled={loadingMore} aria-label="Çip türü">
             <option value="normal">🍪 Normal</option>
             <option value="tournament">💎 Turnuva çipi</option>
             <option value="sitgo">🏆 Sit &amp; Go</option>
-          </select>
+          </select>}
         </div>
         <div className="hist-body">
-          {error && <p className="hist-error">{error}</p>}
-          {!stats || !hands ? (
+          {error && tab !== 'badges' && <p className="hist-error">{error}</p>}
+          {tab === 'badges' ? (
+            badges ? <BadgesView badges={badges} />
+              : <p className="hist-empty">{badgesError ? 'Rozetler yüklenemedi. Lütfen tekrar deneyin.' : 'Yükleniyor…'}</p>
+          ) : !stats || !hands ? (
             !error && <p className="hist-empty">Yükleniyor…</p>
           ) : tab === 'stats' ? (
             <StatsView stats={stats} icon={icon} isSitGo={type === 'sitgo'} />
@@ -224,7 +264,13 @@ function HistoryModal({ show, onClose, token }) {
 }
 
 const styles = `
-  .hist-tabs { display: flex; gap: 8px; padding: 12px 16px; border-bottom: 1px solid #34495e; }
+  .hist-badge-count { margin: 0 0 12px; color: #bdc3c7; font-size: 14px; }
+  .hist-badges { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+  .hist-badge { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 8px; border-radius: 10px; background: rgba(0,0,0,0.2); text-align: center; }
+  .hist-badge.earned { background: #34495e; box-shadow: inset 0 0 0 1px #f1c40f; }
+  .hist-badge-icon { font-size: 30px; line-height: 1.2; }
+  .hist-badge:not(.earned) .hist-badge-icon { filter: grayscale(1); opacity: 0.5; }
+  .hist-tabs { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 16px; border-bottom: 1px solid #34495e; }
   .hist-tabs button, .hist-tabs select { padding: 8px 12px; border-radius: 6px; border: 1px solid #46627f; background: #34495e; color: #ecf0f1; font-size: 14px; font-weight: bold; cursor: pointer; }
   .hist-tabs button.active { background: #2980b9; border-color: #2980b9; }
   .hist-tabs select { margin-left: auto; font-weight: normal; }
