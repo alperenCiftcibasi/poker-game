@@ -21,7 +21,7 @@ const CORS_ORIGIN = rawCorsOrigin === '*'
     ? '*'
     : rawCorsOrigin.split(',').map(o => o.trim()).filter(Boolean);
 
-const { connectDB } = require('./config/db');
+const { connectDB, isDbReady, pingDB } = require('./config/db');
 const startCronJobs = require('./cron/chipReset');
 const authRoutes = require('./routes/auth');
 const tableRoutes = require('./routes/table');
@@ -47,6 +47,12 @@ app.use(cors({ origin: CORS_ORIGIN }));
 // Limit 100kb varsayılanından yükseltildi: profil fotoğrafı base64 data URL'i
 // (istemcide küçültülmüş) bu gövdeyle gelir. Sunucu tarafı asıl sınır avatar route'unda.
 app.use(express.json({ limit: '600kb' }));
+// 🛠️ Veritabanı hazır olana kadar API "bakımda" yanıtı verir (soket için bkz. io.use)
+const MAINTENANCE_MESSAGE = 'Sunucu bakımda veya yeni açılıyor. Lütfen birazdan tekrar deneyin.';
+app.use('/api', (req, res, next) => {
+    if (isDbReady()) return next();
+    res.status(503).json({ message: MAINTENANCE_MESSAGE, maintenance: true });
+});
 app.use('/api/auth', authRoutes);
 app.use('/api/tables', tableRoutes);
 app.use('/api/admin', adminRoutes);
@@ -58,6 +64,15 @@ app.use('/api/stats', statsRoutes);
 // SPA fallback'ten ÖNCE tanımlanır ki index.html ile gölgelenmesin.
 app.get('/healthz', (req, res) => {
     res.status(200).json({ status: 'ok', uptime: process.uptime() });
+});
+
+// 🩺 Veritabanı dahil kontrol: UptimeRobot bunu yoklar. Hem Render'ı hem (ücretsiz planda az
+// kullanılınca duraklatılan) Supabase'i uyanık tutar, veritabanı giderse 503 döner.
+// /healthz bilerek DB'ye bakmaz: Render onu sağlık kontrolü olarak kullanırsa kısa bir DB
+// kesintisi sunucuyu yeniden başlatıp bellekteki oyunları silmesin.
+app.get('/healthz/db', async (req, res) => {
+    const ok = await pingDB();
+    res.status(ok ? 200 : 503).json({ status: ok ? 'ok' : 'db-unavailable' });
 });
 
 // 🌐 PRODUCTION BUILD SERVİSİ: frontend derlenmişse tek porttan servis et.
@@ -78,6 +93,10 @@ if (fs.existsSync(path.join(buildPath, 'index.html'))) {
 // Çip yenilemesi DB'ye ihtiyaç duyar; bağlantı hazır olunca başlat.
 const bootTime = new Date();
 connectDB()
+    .catch(error => {
+        console.error('❌ Veritabanı hazırlanamadı:', error);
+        process.exit(1);
+    })
     .then(() => recoverTournaments(bootTime).catch(error => console.error('Turnuva iadesi başarısız:', error)))
     .then(startCronJobs);
 
@@ -172,6 +191,11 @@ async function launchTournament(table) {
 }
 
 io.use((socket, next) => {
+    if (!isDbReady()) {
+        const error = new Error(MAINTENANCE_MESSAGE);
+        error.data = { maintenance: true };
+        return next(error);
+    }
     const token = socket.handshake.auth.token;
     if (!token) return next(new Error('Token bulunamadı!'));
     try {
@@ -419,6 +443,15 @@ io.on('connection', (socket) => {
             io.to(`table_${table.id}`).emit('actionBroadcast', { username: socket.user.username, action, amount, allIn });
             if (table.gameState === 'finished') await persistTable(table);
         }
+    });
+
+    // ⏱ Ek süre hakkı kullan
+    on('useTimeBank', (tableId) => {
+        const table = getTable(tableId);
+        if (!table) return;
+        const result = table.useTimeBank(socket.user.id);
+        if (!result.success) return socket.emit('error', result.message);
+        broadcastTableUpdate(io, table);
     });
 
     on('revealCards', ({ tableId, cardIndices }) => {

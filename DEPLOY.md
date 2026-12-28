@@ -114,10 +114,11 @@ CORS_ORIGIN=https://yyy.vercel.app
 ## 5) Keep-alive — Render uykusunu engelle
 
 Render free ~15 dk boştan sonra uyur; uyanınca RAM'deki oyun durumu sıfırlanır.
+Supabase free de yaklaşık 7 gün az kullanılınca projeyi **duraklatır** (panelden "Resume project").
 Ücretsiz bir pinger ile uyanık tut:
 
 - **UptimeRobot** (veya **cron-job.org**) → yeni monitor:
-  - URL: `https://xxx.onrender.com/healthz`
+  - URL: `https://xxx.onrender.com/healthz/db` (veritabanını da yoklar; DB giderse 503 döner ve monitor haber verir)
   - Aralık: **5–10 dk**
 
 Tek bir hep-açık servis Render'ın 750 saat/ay ücretsiz kotasına sığar.

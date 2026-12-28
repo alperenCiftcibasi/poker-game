@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const PokerTable = require('../game/PokerTable');
-const { SHOW_MUCK_DURATION, NEXT_HAND_DELAY, MAX_IDLE_DURATION } = PokerTable;
+const { SHOW_MUCK_DURATION, NEXT_HAND_DELAY, MAX_IDLE_DURATION, TIME_BANK_USES, TIME_BANK_DURATION } = PokerTable;
 const { MockDeck, cards } = require('./mockDeck');
 
 // Oynanış paketi: çip ekleme, mola, el sonucu, el sırasında oylama.
@@ -196,4 +196,37 @@ test('Öneren oyuncu eller arasında masadan düşerse oylama iptal olur', (t) =
     table.handleAction(2, 'fold');
     nextHand(t);
     assert.strictEqual(table.activeProposal, null);
+});
+
+// --- Ek süre ---
+
+test('Ek süre: yalnız sırası gelen kullanır, süre uzar, dolunca yine otomatik oynanır', (t) => {
+    const table = makeTable(t, [[500], [500], [500]]);
+    assert.strictEqual(table.useTimeBank(1).success, false, 'el yokken kullanılamaz');
+    table.startGame();
+    assert.strictEqual(table.useTimeBank(2).success, false, 'sırası olmayan kullanamaz');
+
+    t.mock.timers.tick(20000); // 30 sn'nin 20'si geçti
+    const end = table.turnEndTime;
+    assert.deepStrictEqual(table.useTimeBank(1), { success: true });
+    assert.strictEqual(table.turnEndTime, end + TIME_BANK_DURATION);
+    const state = table.getPublicState();
+    assert.deepStrictEqual([state.turnDuration, state.players[0].timeBank], [30000 + TIME_BANK_DURATION, TIME_BANK_USES - 1]);
+
+    t.mock.timers.tick(10000 + TIME_BANK_DURATION - 1);
+    assert.strictEqual(table.currentTurnIndex, 0, 'eski zamanlayıcı çalışmaz');
+    t.mock.timers.tick(1);
+    assert.strictEqual(table.players[0].status, 'folded');
+    assert.strictEqual(table.getPublicState().turnDuration, 30000, 'sonraki oyuncu normal süreyle başlar');
+});
+
+test('Ek süre hakkı sınırlıdır ve yeni elde yenilenmez', (t) => {
+    const table = makeTable(t, [[500], [500]]);
+    table.startGame();
+    for (let i = 0; i < TIME_BANK_USES; i++) assert.strictEqual(table.useTimeBank(1).success, true);
+    assert.strictEqual(table.useTimeBank(1).success, false);
+    table.handleAction(1, 'fold');
+    nextHand(t);
+    assert.strictEqual(table.players[0].timeBank, 0);
+    assert.strictEqual(table.players[1].timeBank, TIME_BANK_USES);
 });

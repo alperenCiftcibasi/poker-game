@@ -1,4 +1,4 @@
-const { Sequelize } = require('sequelize');
+const { Sequelize, ConnectionError } = require('sequelize');
 const path = require('path');
 
 // Veritabanı seçimi:
@@ -22,9 +22,24 @@ const sequelize = DATABASE_URL
         logging: false // Terminali kalabalıklaştırmaması için logları kapattık
     });
 
-const connectDB = async () => {
+// Kısa süreli bağlantı sorunu mu (yeniden denemeye değer), yoksa kalıcı bir hata mı?
+const isConnectionError = (error) => error instanceof ConnectionError ||
+    /^(ECONN|ETIMEDOUT|EPIPE|57P)/.test(error.original?.code || '') ||
+    /Connection terminated/i.test(error.message);
+
+let ready = false;
+const isDbReady = () => ready;
+
+// Tabloları hazırlar. Yalnız bağlantı hatalarında false döner; diğer hatalar fırlatılır.
+const prepareDB = async () => {
     try {
         await sequelize.authenticate();
+    } catch (error) {
+        // Bağlanamamanın nedeni ne olursa olsun (kapalı, duraklatılmış, yanlış adres) yeniden dene
+        console.error(`❌ ${DB_KIND} Veritabanı Bağlantı Hatası:`, error.message);
+        return false;
+    }
+    try {
         console.log(`✅ ${DB_KIND} Veritabanı Bağlantısı Başarılı!`);
 
         // B14: Şema mutasyonu (alter) yalnızca development'ta. Production'da alter
@@ -50,6 +65,7 @@ const connectDB = async () => {
                 console.log('🛠️  Users.avatar sütunu eklendi.');
             }
         } catch (e) {
+            if (isConnectionError(e)) throw e; // sütun eksik kalmasın, baştan dene
             console.warn('⚠️  avatar sütunu kontrolü atlandı:', e.message);
         }
 
@@ -86,15 +102,51 @@ const connectDB = async () => {
                 console.log(`🛠️  Tables.${name} sütunu eklendi.`);
             }
         } catch (e) {
+            if (isConnectionError(e)) throw e; // sütun eksik kalmasın, baştan dene
             console.warn('⚠️  turnuva çipi sütun kontrolü atlandı:', e.message);
         }
 
         // NOT: Eskiden burada her boot'ta `UPDATE Users SET isApproved = 1 ...`
         // çalışıyordu; bu admin onay sistemini deldiği için kaldırıldı (B14).
+        return true;
     } catch (error) {
-        console.error('❌ Veritabanı Bağlantı Hatası:', error.message);
-        process.exit(1);
+        if (!isConnectionError(error)) throw error;
+        console.error(`❌ ${DB_KIND} Veritabanı bağlantısı hazırlık sırasında koptu:`, error.message);
+        return false;
     }
 };
 
-module.exports = { sequelize, connectDB };
+// Veritabanı gelene kadar bekler; sunucu bu sırada ayakta kalıp "bakımda" yanıtı verir.
+// Şema hatası gibi kalıcı sorunlarda fırlatır: süreç kapanır, Render önceki sürümü çalıştırır.
+const connectDB = async (delays = [5000, 10000, 20000, 30000]) => {
+    for (let attempt = 0; !(await prepareDB()); attempt++) {
+        const delay = delays[Math.min(attempt, delays.length - 1)];
+        console.log(`🔁 ${delay / 1000} sn sonra yeniden denenecek.`);
+        await new Promise(resolve => setTimeout(resolve, delay));
+    }
+    ready = true;
+};
+
+// Veritabanı şu an yanıt veriyor mu? Herkese açık adresten çağrıldığı için sonuç 30 sn saklanır.
+const PING_TTL = 30000;
+const PING_TIMEOUT = 8000;
+let lastPing = { at: -Infinity, result: null };
+const pingDB = () => {
+    if (!ready) return Promise.resolve(false);
+    if (Date.now() - lastPing.at > PING_TTL) {
+        let timer;
+        const timeout = new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('zaman aşımı')), PING_TIMEOUT);
+        });
+        const result = Promise.race([sequelize.query('SELECT COUNT(*) FROM "Users"'), timeout])
+            .then(() => true, (error) => {
+                console.error('❌ Veritabanı yanıt vermiyor:', error.message);
+                return false;
+            })
+            .finally(() => clearTimeout(timer));
+        lastPing = { at: Date.now(), result };
+    }
+    return lastPing.result;
+};
+
+module.exports = { sequelize, connectDB, isDbReady, pingDB };

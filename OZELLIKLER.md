@@ -95,6 +95,8 @@ Sadece admin kullanıcıların erişebildiği panel:
 
 ### Zamanlayıcı & Otomasyon
 - ✅ **Tur zamanlayıcısı** (varsayılan 30 sn, ayarlanabilir 10–120 sn).
+- ✅ **Ek süre**: oturuş başına 4 kez +15 sn.
+- ✅ **Ön seçim**: sıra gelmeden Check/Fold, Check veya Call işaretleme. Biri artırırsa Check/Call, yeni kart açılırsa hepsi düşer.
 - ✅ Süre dolunca: bahis yoksa **auto-check**, varsa **auto-fold**.
 - ✅ **Otomatik açılım (runout)**: herkes all-in olduğunda kartlar 5 sn aralıkla otomatik açılır.
 - ✅ Herkes çekilince el anında biter, pot tek kalana gider.
@@ -170,7 +172,7 @@ Masadaki oyuncular her an ayar değişikliği önerebilir; el sürerken kabul ed
 - ✅ **Kart görselleri** (kendi kartların açık, diğerleri kapalı; showdown'da açılır).
 - ✅ **Topluluk kartları** ve **pot göstergesi** masanın ortasında.
 - ✅ **Bahis çipleri** her koltuğun önünde görünür.
-- ✅ **Aksiyon çubuğu**: FOLD / CHECK-CALL / RAISE + slider + ön ayarlar (**2x / 3x / Pot / All-in**) + artı/eksi adım butonları.
+- ✅ **Aksiyon çubuğu**: FOLD / CHECK-CALL / RAISE + slider + ön ayarlar (**Min / ½ Pot / ¾ Pot / Pot / All-in**) + elle miktar yazma + artı/eksi adım butonları.
 - ✅ **Dairesel süre göstergesi** (son 5 sn'de kırmızı uyarı).
 - ✅ **Aksiyon logu** (son 50 olay: aksiyonlar, kazanan, kart açma, oylama).
 - ✅ **İzleyici modu** (masada oturmayanlar).
@@ -183,7 +185,7 @@ Masadaki oyuncular her an ayar değişikliği önerebilir; el sürerken kabul ed
 
 - ✅ **Ses efektleri** (Web Audio ile sentezlenmiş, harici dosya yok): sıra sende (turn), kart dağıtma (deal), kazanma (win melodi).
 - ✅ **Ses aç/kapa** (🔊/🔇) — tercih `localStorage`'da tutulur.
-- ✅ Sıra sesi sadece **sana sıra geçtiğinde bir kez** çalar.
+- ✅ Sıra sesi sadece **sana sıra geçtiğinde bir kez** çalar; sekme başlığı "Sıra sende!" olur, destekleyen telefonlar (Android) titrer.
 
 ---
 
@@ -205,7 +207,8 @@ Masadaki oyuncular her an ayar değişikliği önerebilir; el sürerken kabul ed
 - ✅ **Tek port servisi**: frontend build varsa Express onu da servis eder (SPA fallback).
 - ✅ **LAN sıfır-config**: telefon/başka cihaz host IP'sinden bağlanabilir (`0.0.0.0` + akıllı `config.js`).
 - ✅ Frontend `SERVER_URL` çözümü: env → prod origin → dev host:5000.
-- ⚠️ Gerçek bir sunucuya **deploy henüz yapılmadı** (altyapı hazır, hosting bekliyor).
+- ✅ **Yayında**: Vercel (arayüz) + Render (sunucu) + Supabase (veritabanı).
+- ✅ **Veritabanı kesintisi**: açılışta veritabanı yoksa sunucu kapanmaz, bağlanana kadar dener; oyuncular "bakımda" mesajı görür ve kendiliğinden bağlanır. `/healthz/db` izleme içindir.
 
 ---
 
@@ -219,13 +222,12 @@ Aşağıdakiler bilinçli birer eksik/gelecek adım; öncelik sana kalmış:
 - 🎞️ Çiplerin pota **animasyonlu akışı** yok (statik gösterim).
 - 🔐 Şifre sıfırlama, 2FA, e-posta doğrulama yok.
 - 🃏 Diğer varyantlar (Omaha, Short Deck) yok — yalnız Texas Hold'em.
-- ⏱️ **Time bank** (ek süre) yok.
 
 ---
 
 ## 14. Test Kapsamı
 
-- **80 test** (`node --test`), tümü geçiyor.
+- **85 test** (`node --test`), tümü geçiyor.
 - Kapsanan senaryolar: side pot dağıtımı, all-in kırpma, min-raise, heads-up blind pozisyonları, süre dolması (check/fold), beraberlik, küsurat chip, fold ile gizli kart, showdown açılışı, kart sızıntısı engeli, kimlik/disconnect/buy-in, bakiye korunumu, el geçmişi, Sit & Go (eleme, ödül, iade).
 
 ---

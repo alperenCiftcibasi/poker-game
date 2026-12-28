@@ -29,7 +29,7 @@ function formatAction(username, action, amount) {
 
 function App() {
   const [socket, setSocket] = useState(null);
-  const [connectionStatus, setConnectionStatus] = useState('connecting'); // connecting | connected | disconnected
+  const [connectionStatus, setConnectionStatus] = useState('connecting'); // connecting | connected | disconnected | maintenance
   const [user, setUser] = useState(null);
   const [token, setToken] = useState(localStorage.getItem('poker_token') || '');
   const [tableState, setTableState] = useState(null);
@@ -63,7 +63,6 @@ function App() {
   const [muted, setMuted] = useState(isMuted()); // Faz 5: ses aç/kapa
   const winnerKeyRef = useRef(''); // aynı elin kazananını loga bir kez ekle
   const myIdRef = useRef(null);    // socket dinleyicileri için taze kullanıcı id'si
-  const wasMyTurnRef = useRef(false); // sıra sesini sadece geçişte çal
   const navigateRef = useRef(null); // socket dinleyicilerinden yönlendirme için taze navigate
   const boardLenRef = useRef(-1);   // ortak kart sayısı arttığında (flop/turn/river) ses çal; -1 = ilk state, ses yok
 
@@ -145,6 +144,7 @@ function App() {
   // Bu efekt sadece SOCKET bağlantısını yönetir. Sayfa değişince kopmaz.
   useEffect(() => {
     let newSocket = null;
+    let maintenanceRetry = null;
 
     if (token) {
       // transports: sadece websocket. Varsayılan long-polling ile başlayıp yükseltiyor;
@@ -169,6 +169,14 @@ function App() {
       });
       newSocket.on('disconnect', () => setConnectionStatus('disconnected'));
       newSocket.on('connect_error', (err) => {
+        // Sunucu ayakta ama veritabanı henüz yok. Sunucu reddedince socket.io kendiliğinden
+        // yeniden denemez, elle bağlan.
+        if (err?.data?.maintenance) {
+          setConnectionStatus('maintenance');
+          clearTimeout(maintenanceRetry);
+          maintenanceRetry = setTimeout(() => newSocket.connect(), 5000);
+          return;
+        }
         setConnectionStatus('disconnected');
         // Kimlik doğrulama hatasında token'ı temizle → login'e yönlendir (Efekt 1 halleder)
         if (err && /token/i.test(err.message || '')) {
@@ -206,15 +214,6 @@ function App() {
         } else if (state.gameState === 'pre-flop') {
           winnerKeyRef.current = '';
         }
-
-        // Sıra sesi: sadece bize sıra GEÇTİĞİNDE bir kez çal
-        // (el sonu "göster/gösterme" penceremiz açıldığında da)
-        const active = !['waiting', 'finished', 'showdown'].includes(state.gameState);
-        const cur = state.players?.[state.currentTurnIndex];
-        const myTurn = (active && cur && cur.id === myIdRef.current) ||
-          (state.gameState === 'finished' && (state.showMuckDeciders || []).includes(myIdRef.current));
-        if (myTurn && !wasMyTurnRef.current) playSound('turn');
-        wasMyTurnRef.current = !!myTurn;
       });
       newSocket.on('seatInfo', setSeatInfo);
       // 🏆 Sit & Go olayları: log satırı, kendimle ilgiliyse masada bildirim
@@ -316,6 +315,7 @@ function App() {
       });
 
       return () => {
+        clearTimeout(maintenanceRetry);
         newSocket.disconnect();
         setSocket(null);
       };
@@ -344,7 +344,6 @@ function App() {
       setGameLog([]);
       setChatMessages([]);
       winnerKeyRef.current = '';
-      wasMyTurnRef.current = false;
       boardLenRef.current = -1;
     }
   }, [socket, location.pathname]);
@@ -478,6 +477,10 @@ function App() {
   const handleTopUp = (amount) => {
     if (socket && tableState) socket.emit('topUp', { tableId: tableState.id, amount });
     setTopUpInfo(null);
+  };
+
+  const handleUseTimeBank = () => {
+    if (socket && tableState) socket.emit('useTimeBank', tableState.id);
   };
 
   const handleSitOut = (sitOut) => {
@@ -630,6 +633,8 @@ function App() {
         <div className="connection-banner">
           {connectionStatus === 'connecting'
             ? '🔌 Sunucuya bağlanılıyor…'
+            : connectionStatus === 'maintenance'
+            ? '🛠️ Sunucu bakımda veya yeni açılıyor. Hazır olunca kendiliğinden bağlanacak…'
             : '⚠️ Bağlantı koptu, yeniden bağlanılıyor…'}
         </div>
       )}
@@ -760,6 +765,7 @@ function App() {
                 onOpenTopUp={handleOpenTopUp}
                 onCancelTopUp={() => handleTopUp(0)}
                 onSitOut={handleSitOut}
+                onUseTimeBank={handleUseTimeBank}
                 onGoLobby={handleGoToLobby}
                 onRevealCards={handleRevealCards}
                 onShowMuckDecision={handleShowMuckDecision}

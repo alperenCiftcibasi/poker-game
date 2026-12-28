@@ -4,25 +4,37 @@ import React, { useState, useEffect } from 'react';
 // Tüm raise değerleri "raise to" (bu sokaktaki toplam hedef bahis) cinsindendir.
 function ActionBar({
   onAction, callAmount, betToMatch, myChips, minRaiseTo, maxRaiseTo,
-  raiseStep, bigBlind, pot, timeLeft, turnDuration
+  raiseStep, pot, timeLeft, turnDuration, timeBank = 0, onUseTimeBank
 }) {
   const canRaise = maxRaiseTo > betToMatch;
   const safeMinRaise = Math.min(minRaiseTo, maxRaiseTo);
   const [raiseTo, setRaiseTo] = useState(safeMinRaise);
+
+  // Miktar kutusuna yazılan ham metin; yazarken kırpılmasın diye raiseTo'dan ayrı (null = yazılmıyor)
+  const [draft, setDraft] = useState(null);
 
   // Sıra bize gelince / min raise değişince slider'ı sıfırla
   useEffect(() => { setRaiseTo(safeMinRaise); }, [safeMinRaise]);
 
   const clamp = (v) => Math.max(safeMinRaise, Math.min(maxRaiseTo, Math.round(v)));
 
-  // Ön ayarlar: 2x/3x pot miktarına göre, Pot = pot boyu raise, Max = all-in
-  const potBase = pot > 0 ? pot : bigBlind;
+  // Ön ayarlar pota göre: önce call edilir, sonra potun oranı kadar artırılır
+  const potRaise = (fraction) => clamp(betToMatch + (pot + callAmount) * fraction);
   const presets = [
-    { key: '2x', label: '2x', to: clamp(potBase * 2) },
-    { key: '3x', label: '3x', to: clamp(potBase * 3) },
-    { key: 'pot', label: 'Pot', to: clamp(betToMatch + pot + callAmount) },
+    { key: 'min', label: 'Min', to: safeMinRaise },
+    { key: 'half', label: '½ Pot', to: potRaise(0.5) },
+    { key: 'threeQuarter', label: '¾ Pot', to: potRaise(0.75) },
+    { key: 'pot', label: 'Pot', to: potRaise(1) },
     { key: 'max', label: 'All-in', to: maxRaiseTo }
   ];
+  // Kısa yığında birkaç ön ayar aynı tutara denk gelebilir; yalnız biri işaretli görünsün
+  const selectedPreset = presets.find(p => p.to === raiseTo)?.key;
+
+  const handleType = (e) => {
+    const text = e.target.value.replace(/\D/g, '');
+    setDraft(text);
+    setRaiseTo(clamp(Number(text)));
+  };
 
   const isAllIn = raiseTo >= maxRaiseTo;
   const callIsAllIn = callAmount >= myChips && callAmount > 0;
@@ -33,8 +45,15 @@ function ActionBar({
 
   return (
     <div className="pk-actionbar">
-      <div className={`pk-timer-ring ${danger ? 'danger' : ''}`} style={{ '--turn-deg': `${frac * 360}deg` }}>
-        <span className="pk-timer-num">{timeLeft}</span>
+      <div className="pk-timer">
+        <div className={`pk-timer-ring ${danger ? 'danger' : ''}`} style={{ '--turn-deg': `${frac * 360}deg` }}>
+          <span className="pk-timer-num">{timeLeft}</span>
+        </div>
+        {timeBank > 0 && (
+          <button className="pk-timebank" onClick={onUseTimeBank} title={`Ek süre: ${timeBank} hakkınız kaldı`}>
+            +15 sn ({timeBank})
+          </button>
+        )}
       </div>
 
       <div className="pk-actionbar-main">
@@ -58,7 +77,7 @@ function ActionBar({
               {presets.map((p) => (
                 <button
                   key={p.key}
-                  className={`pk-preset ${raiseTo === p.to ? 'sel' : ''}`}
+                  className={`pk-preset ${selectedPreset === p.key ? 'sel' : ''}`}
                   onClick={() => setRaiseTo(p.to)}
                 >
                   {p.label}
@@ -75,6 +94,17 @@ function ActionBar({
                 step={raiseStep}
                 value={raiseTo}
                 onChange={(e) => setRaiseTo(clamp(Number(e.target.value)))}
+              />
+              <input
+                type="text"
+                inputMode="numeric"
+                className="pk-raise-input"
+                aria-label="Artırma miktarı"
+                value={draft ?? raiseTo}
+                onChange={handleType}
+                onFocus={(e) => e.target.select()}
+                onBlur={() => setDraft(null)}
+                onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); }}
               />
               <button className="pk-step" onClick={() => setRaiseTo((v) => clamp(v + raiseStep))}>+</button>
             </div>

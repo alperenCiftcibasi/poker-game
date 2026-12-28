@@ -6,6 +6,8 @@ const SHOW_MUCK_DURATION = 8000; // el sonu "göster/gösterme" penceresi (herke
 const NEXT_HAND_DELAY = 5000;    // pencere kapandıktan sonra yeni ele kadar bekleme
 const MAX_IDLE_DURATION = 10 * 60 * 1000; // moladaki / çipi biten oyuncu koltuğu en fazla bu kadar tutar
 const DISCONNECTED_TURN_DURATION = 5000; // turnuvada bağlantısı kopan oyuncunun sırası masayı bekletmesin
+const TIME_BANK_USES = 4;         // ⏱ oturuş başına ek süre hakkı
+const TIME_BANK_DURATION = 15000; // her hakkın eklediği süre
 const ACTIVE_STATES = ['pre-flop', 'flop', 'turn', 'river'];
 
 class PokerTable {
@@ -19,6 +21,7 @@ class PokerTable {
 
         this.turnTimer = null;
         this.turnEndTime = null;
+        this.turnDuration = null; // sıradaki oyuncunun toplam süresi (ek süreler dahil)
 
         // Test için deste enjeksiyonu
         this.createDeck = options.createDeck || (() => new Deck());
@@ -186,6 +189,7 @@ class PokerTable {
             bankChips: user.bankChips || 0, // oturma anında kasada (masa dışında) kalan çip
             cards: [], currentBet: 0, status: 'waiting', hasActed: false, handDescription: '',
             pendingLeave: false, left: false, totalInvested: 0, revealedCards: [], disconnected: false,
+            timeBank: TIME_BANK_USES, // ⏱ kalan ek süre hakkı
             sitOut: false,    // ☕ mola: koltuk durur, yeni ellerde kart almaz
             pendingTopUp: 0,  // el sürerken istenen çip ekleme; el bitince kasadan yığına geçer
             treat: null // 🍵🥛 SON ısmarlanan öğe ('tea'|'ayran'); yenisi ezer, kalkınca nesnesiyle gider
@@ -543,7 +547,14 @@ class PokerTable {
         const currentPlayer = this.players[this.currentTurnIndex];
         const duration = this.tournament && currentPlayer.disconnected
             ? Math.min(DISCONNECTED_TURN_DURATION, this.turnTimerDuration) : this.turnTimerDuration;
-        this.turnEndTime = Date.now() + duration;
+        this._armTurnTimer(duration, duration);
+    }
+
+    // remaining: sıranın dolmasına kalan süre; total: istemcideki süre halkasının tam hali
+    _armTurnTimer(remaining, total) {
+        const currentPlayer = this.players[this.currentTurnIndex];
+        this.turnEndTime = Date.now() + remaining;
+        this.turnDuration = total;
         const handAtSchedule = this.handNumber;
 
         this.turnTimer = this._later(() => {
@@ -553,7 +564,22 @@ class PokerTable {
             const action = currentPlayer.currentBet === this.betToMatch ? 'check' : 'fold';
             this.handleAction(currentPlayer.id, action);
             if (this.updateCallback) this.updateCallback();
-        }, duration);
+        }, remaining);
+    }
+
+    // ⏱ Sırası gelen oyuncu bir ek süre hakkı kullanır.
+    useTimeBank(userId) {
+        const player = this.players[this.currentTurnIndex];
+        if (!this._handActive() || !this.turnTimer || player?.id !== userId) {
+            return { success: false, message: 'Sıra sizde değil!' };
+        }
+        if (player.timeBank <= 0) return { success: false, message: 'Ek süre hakkınız kalmadı.' };
+        player.timeBank--;
+        const remaining = Math.max(0, this.turnEndTime - Date.now()) + TIME_BANK_DURATION;
+        const total = this.turnDuration + TIME_BANK_DURATION;
+        this.clearTurnTimer();
+        this._armTurnTimer(remaining, total);
+        return { success: true };
     }
 
     startGame() {
@@ -1174,7 +1200,7 @@ class PokerTable {
 
     getPublicState() {
         return {
-            id: this.id, gameState: this.gameState, pot: this.pot, turnEndTime: this.turnEndTime,
+            id: this.id, gameState: this.gameState, pot: this.pot, turnEndTime: this.turnEndTime, turnDuration: this.turnDuration,
             maxPlayers: this.maxPlayers,
             tournament: this._tournamentState(),
             communityCards: this.communityCards,
@@ -1206,6 +1232,7 @@ class PokerTable {
                 left: !!p.left, // oyun sonu "Ayrıldı": bilgileri koltukta durur, sıradaki elde düşer
                 disconnected: !!p.disconnected,
                 sitOut: !!p.sitOut,
+                timeBank: p.timeBank,
                 treat: p.treat || null, // 🍵🥛 koltukta duran son ısmarlama (kalkana kadar)
                 // Kartlar public state'te asla açık gitmez; gösterim revealedCards kanalından.
                 cards: [],
@@ -1437,4 +1464,4 @@ class PokerTable {
 }
 
 module.exports = PokerTable;
-Object.assign(module.exports, { SHOW_MUCK_DURATION, NEXT_HAND_DELAY, MAX_IDLE_DURATION });
+Object.assign(module.exports, { SHOW_MUCK_DURATION, NEXT_HAND_DELAY, MAX_IDLE_DURATION, TIME_BANK_USES, TIME_BANK_DURATION });

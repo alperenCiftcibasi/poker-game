@@ -323,11 +323,18 @@
 .pk-timer-ring {
   flex: 0 0 auto; width: 56px; height: 56px; border-radius: 50%;
   background: conic-gradient(var(--pk-green) var(--turn-deg), rgba(255,255,255,0.15) 0);
-  display: flex; align-items: center; justify-content: center; position: relative; align-self: center;
+  display: flex; align-items: center; justify-content: center; position: relative;
 }
 .pk-timer-ring.danger { background: conic-gradient(var(--pk-red) var(--turn-deg), rgba(255,255,255,0.15) 0); }
 .pk-timer-ring::before { content: ''; position: absolute; inset: 5px; border-radius: 50%; background: #1a2733; }
 .pk-timer-num { position: relative; z-index: 1; color: var(--pk-text); font-weight: bold; font-size: 18px; }
+
+.pk-timer { flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; }
+.pk-timebank {
+  background: #2c3e50; border: 1px solid var(--pk-gold); color: var(--pk-gold); border-radius: 6px;
+  padding: 5px 6px; font-size: 11px; font-weight: bold; cursor: pointer; white-space: nowrap;
+}
+.pk-timebank:hover { background: #34495e; }
 
 .pk-actionbar-main { flex: 1; display: flex; flex-direction: column; gap: 8px; }
 .pk-action-primary { display: flex; gap: 10px; }
@@ -359,6 +366,23 @@
 }
 .pk-slider::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; border-radius: 50%; background: var(--pk-gold); cursor: pointer; }
 .pk-slider::-moz-range-thumb { width: 22px; height: 22px; border: none; border-radius: 50%; background: var(--pk-gold); cursor: pointer; }
+
+.pk-raise-input {
+  width: 84px; flex: 0 0 auto; padding: 7px 8px; border-radius: 6px; border: 1px solid var(--pk-seat-border);
+  background: #1c2833; color: var(--pk-gold); font-size: 16px; font-weight: bold; text-align: center;
+}
+
+/* ============ Ön seçim (sıra başkasındayken) ============ */
+.pk-preactions {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  background: #1f2b38; border: 1px solid var(--pk-seat-border); border-radius: 12px; padding: 8px 12px;
+}
+.pk-preactions-title { color: var(--pk-muted); font-size: 13px; }
+.pk-preaction {
+  background: #2c3e50; border: 1px solid var(--pk-seat-border); color: var(--pk-text);
+  padding: 9px 14px; border-radius: 8px; font-weight: bold; font-size: 13px; cursor: pointer;
+}
+.pk-preaction.sel { background: var(--pk-gold); border-color: var(--pk-gold); color: #1a1a1a; }
 
 /* ============ Ayar paneli ============ */
 .pk-settings { background: rgba(0,0,0,0.5); border: 1px solid #8e44ad; border-radius: 12px; padding: 16px; }
@@ -459,5 +483,8 @@
   .pk-table-page { padding: 8px; }
   .pk-seat { width: clamp(64px, 20vw, 86px); }
   .pk-action-primary { flex-wrap: wrap; }
+  .pk-presets { flex-wrap: wrap; }
+  .pk-slider { min-width: 60px; }
+  .pk-raise-input { width: 68px; }
   .pk-btn { font-size: 13px; padding: 12px 6px; }
 }

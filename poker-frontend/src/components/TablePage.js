@@ -9,6 +9,7 @@ import BetChips from './table/BetChips';
 import CommunityCards from './table/CommunityCards';
 import PotDisplay from './table/PotDisplay';
 import ActionBar from './table/ActionBar';
+import PreActionBar from './table/PreActionBar';
 import ShowMuckBar from './table/ShowMuckBar';
 import GameLog from './table/GameLog';
 import ChatPanel from './table/ChatPanel';
@@ -18,6 +19,8 @@ import TeaFlight from './table/TeaFlight';
 import TournamentBar from './table/TournamentBar';
 import { getSeatPositions, assignSeats } from './table/seatLayout';
 import { chipIcon, stackIcon } from '../utils/currency';
+import { preActionKey, resolvePreAction } from '../utils/preAction';
+import { playSound } from '../utils/sounds';
 
 const SETTING_LABELS = {
   smallBlind: 'Small Blind',
@@ -29,7 +32,7 @@ const SETTING_LABELS = {
 
 function TablePage({
   tableState, myCards, myHandRank, myComboCards, myInfo, onAction, onStartGame, onSit, onLeave, onGoLobby,
-  tournamentNotice, seatInfo, onOpenTopUp, onCancelTopUp, onSitOut,
+  tournamentNotice, seatInfo, onOpenTopUp, onCancelTopUp, onSitOut, onUseTimeBank,
   onRevealCards, onShowMuckDecision, revealMessages, activeProposal, voteResult,
   onProposeSettingChange, onVote, gameLog, chatMessages, onSendChat, onOpenTreat, teaAnims, avatarVersion
 }) {
@@ -38,6 +41,7 @@ function TablePage({
   // Log/sohbet paneli aç/kapa tercihi localStorage'da hatırlanır (bkz. poker_muted deseni)
   const [showLog, setShowLog] = useState(() => localStorage.getItem('poker_showlog') === '1');
   const [showChat, setShowChat] = useState(() => localStorage.getItem('poker_showchat') === '1');
+  const [preAction, setPreAction] = useState(null); // ⏩ bkz. utils/preAction
   const [chatUnread, setChatUnread] = useState(0);
   const seenChatLenRef = useRef((chatMessages || []).length);
   // Uçan çay koordinatları bu sahne (stage) elemanına göre ölçülür
@@ -78,8 +82,42 @@ function TablePage({
   const minRaiseTo = tableState?.minRaiseTo ?? (betToMatch + (settings.bigBlind || 20));
   const maxRaiseTo = (myPlayer?.currentBet || 0) + (myPlayer?.chips || 0);
   const raiseStep = settings.smallBlind || 10;
-  const bigBlind = settings.bigBlind || 20;
-  const turnDuration = Math.round((settings.turnTimerDuration || 30000) / 1000);
+  const turnDuration = Math.round((tableState?.turnDuration || settings.turnTimerDuration || 30000) / 1000);
+
+  // El sonu "göster/gösterme" penceresi (herkese aynı anda)
+  const showMuckDeciders = tableState?.showMuckDeciders ?? [];
+  const isMyShowMuck = amISitting && gameState === 'finished' && showMuckDeciders.includes(myInfo?.id);
+
+  // ⏩ Ön seçim: sıra bana gelince işaretlediğim hamleyi kendiliğinden gönder
+  const streetKey = preActionKey(tableState?.handNumber, gameState);
+  const plannedAction = resolvePreAction(preAction, { key: streetKey, callAmount });
+  const autoAction = isMyTurn ? plannedAction : null;
+  const canPreAct = isGameActive && currentTurnIndex >= 0 && !isMyTurn && myPlayer?.status === 'playing' &&
+    players.some(p => p.id !== myInfo?.id && p.status === 'playing');
+  const onActionRef = useRef(onAction);
+  useEffect(() => { onActionRef.current = onAction; });
+  useEffect(() => {
+    if (!autoAction) return;
+    onActionRef.current(autoAction);
+    // Hamle sunucuya ulaşmazsa oyuncu düğmesiz kalmasın
+    const fallback = setTimeout(() => setPreAction(null), 1500);
+    return () => clearTimeout(fallback);
+  }, [autoAction]);
+  // Sıram geçince seçim tüketilmiş sayılır
+  useEffect(() => {
+    if (isMyTurn) return () => setPreAction(null);
+  }, [isMyTurn]);
+
+  // 🔔 Karar bekleniyor: bir kez ses + titreşim, sekme başlığında uyarı (ön seçim varsa gerekmez)
+  const needsMe = (isMyTurn && !autoAction) || isMyShowMuck;
+  useEffect(() => {
+    if (!needsMe) return;
+    playSound('turn');
+    if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
+    const title = document.title;
+    document.title = '🔴 Sıra sende! · Poker';
+    return () => { document.title = title; };
+  }, [needsMe]);
 
   // Zamanlayıcı
   useEffect(() => {
@@ -132,10 +170,6 @@ function TablePage({
   const amQueued = !!myInfo && queue.some(q => q.id === myInfo.id);
   const myQueuePos = amQueued ? queue.findIndex(q => q.id === myInfo.id) + 1 : 0;
   const isFull = players.length >= maxPlayers;
-
-  // El sonu "göster/gösterme" penceresi (herkese aynı anda)
-  const showMuckDeciders = tableState?.showMuckDeciders ?? [];
-  const isMyShowMuck = amISitting && gameState === 'finished' && showMuckDeciders.includes(myInfo?.id);
 
   // Koltuk yerleşimi (kendine döndürme: benim koltuğum hep alt-orta)
   const positions = getSeatPositions(maxPlayers);
@@ -275,7 +309,7 @@ function TablePage({
         )}
 
         {/* Aksiyon çubuğu (sıra bende) */}
-        {isMyTurn && (
+        {isMyTurn && !autoAction && (
           <ActionBar
             onAction={onAction}
             callAmount={callAmount}
@@ -284,10 +318,21 @@ function TablePage({
             minRaiseTo={minRaiseTo}
             maxRaiseTo={maxRaiseTo}
             raiseStep={raiseStep}
-            bigBlind={bigBlind}
             pot={pot}
             timeLeft={timeLeft}
             turnDuration={turnDuration}
+            timeBank={myPlayer.timeBank}
+            onUseTimeBank={onUseTimeBank}
+          />
+        )}
+
+        {/* Ön seçim (sıra başkasında) */}
+        {canPreAct && (
+          <PreActionBar
+            selected={plannedAction ? preAction.type : null}
+            onSelect={(type) => setPreAction(type && { type, key: streetKey, callAmount })}
+            callAmount={callAmount}
+            myChips={myPlayer.chips}
           />
         )}
 
