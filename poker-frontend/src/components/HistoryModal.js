@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { MiniCard } from './table/Card';
 import { SERVER_URL } from '../config';
 import { chipIcon } from '../utils/currency';
+import { handName } from '../utils/handName';
 
 const STREETS = [
   ['pre-flop', 'Flop öncesi', 0, 0],
@@ -104,7 +105,7 @@ function HandDetail({ hand, icon }) {
             {p.cards.length > 0
               ? p.cards.map((c, i) => <MiniCard key={i} card={c} />)
               : <em>{p.folded ? 'çekildi' : 'göstermedi'}</em>}
-            {p.hand && <small>{p.hand}</small>}
+            {p.hand && <small>{handName(p.hand)}</small>}
           </span>
           <strong className={netClass(p.net)}>{signed(p.net)} {icon}</strong>
         </div>

@@ -21,6 +21,8 @@ import TournamentBar from './table/TournamentBar';
 import { getSeatPositions, assignSeats } from './table/seatLayout';
 import { chipIcon, stackIcon } from '../utils/currency';
 import { preActionKey, resolvePreAction } from '../utils/preAction';
+import { handName, stateName } from '../utils/handName';
+import HelpButton from './Help';
 import { playSound } from '../utils/sounds';
 
 const SETTING_LABELS = {
@@ -204,7 +206,8 @@ function TablePage({
 
         <div className="pk-table-head">
           <span>Masa #{tableState.id}</span>
-          <span className="state">{gameState}</span>
+          <span className="state">{stateName(gameState)}</span>
+          <HelpButton />
         </div>
 
         {tournament && (
@@ -279,7 +282,7 @@ function TablePage({
                 <div className="pk-myhand-cards">
                   {safeMyCards.map((c, i) => <Card key={i} card={c} size="sm" highlight={isCombo(c)} />)}
                 </div>
-                {myHandRank && <span className="pk-myhand-rank">🎯 {myHandRank}</span>}
+                {myHandRank && <span className="pk-myhand-rank">🎯 {handName(myHandRank)}</span>}
                 {canReveal && (
                   <div className="pk-reveal-buttons">
                     {!myPlayer.revealedIndices?.includes(0) && safeMyCards[0] && (

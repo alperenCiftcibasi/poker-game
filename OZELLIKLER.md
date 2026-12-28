@@ -156,6 +156,8 @@ Masadaki oyuncular her an ayar değişikliği önerebilir; el sürerken kabul ed
 - ✅ **Rozetler**: 14 başarı rozeti (el sayısı, kazançlar, özel eller, all-in, Sit & Go); yeni kazanılan rozet masada duyurulur.
 
 ### Masada Eğlence
+- ✅ **Yardım** (?): lobide ve masada el sıralaması, elin akışı, hamleler ve masa kuralları.
+- ✅ **Bildirimler**: hata ve bilgi mesajları oyunu kilitlemeden üstte görünüp kaybolur.
 - ✅ **All-in yüzdeleri**: bahis bitip masaya kart kaldıysa eller açılır, her kartta kazanma olasılığı güncellenir.
 - ✅ **Hızlı emojiler** (😀): oturan oyuncunun koltuğunun üstünde birkaç saniye görünür.
 

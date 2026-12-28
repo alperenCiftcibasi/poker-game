@@ -18,10 +18,10 @@ const BADGES = [
     { id: 'no-showdown-50', icon: '🎭', name: 'Poker Suratı', description: 'Rakipler çekildiği için 50 el kazan', earned: ({ stats }) => stats.handsWon - stats.showdownsWon >= 50 },
     { id: 'all-in-win', icon: '🔥', name: 'Cesur Yürek', description: 'All-in olduğun bir eli kart açarak kazan', earned: ({ hand }) => !!hand.allIn && hand.won > 0 && !!hand.hand },
     { id: 'comeback', icon: '🍀', name: 'Mucize', description: `All-in'de şansın %${COMEBACK_PERCENT} veya altına düşmüşken kazan`, earned: ({ hand }) => !!hand.comeback },
-    { id: 'full-house', icon: '🏠', name: 'Dolu Ev', description: 'Full house ile kazan', earned: wonWith('Full House') },
+    { id: 'full-house', icon: '🏠', name: 'Dolu Ev', description: 'Full ile kazan', earned: wonWith('Full House') },
     { id: 'quads', icon: '🎰', name: 'Dörtlü', description: 'Kare ile kazan', earned: wonWith('Four of a Kind') },
-    { id: 'straight-flush', icon: '🌈', name: 'Renk Cümbüşü', description: 'Straight flush ile kazan', earned: wonWith('Straight Flush', 'Royal Flush') },
-    { id: 'royal-flush', icon: '👑', name: 'Kraliyet', description: 'Royal flush ile kazan', earned: wonWith('Royal Flush') },
+    { id: 'straight-flush', icon: '🌈', name: 'Renk Cümbüşü', description: 'Sıralı renk ile kazan', earned: wonWith('Straight Flush', 'Royal Flush') },
+    { id: 'royal-flush', icon: '👑', name: 'Kraliyet', description: 'Floş royal ile kazan', earned: wonWith('Royal Flush') },
     { id: 'tournament-1', icon: '🏆', name: 'Şampiyon', description: 'Bir Sit & Go kazan', earned: ({ wins }) => wins >= 1 },
     { id: 'tournament-5', icon: '🐐', name: 'Efsane', description: '5 Sit & Go kazan', earned: ({ wins }) => wins >= 5 }
 ];

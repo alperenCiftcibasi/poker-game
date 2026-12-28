@@ -71,7 +71,7 @@ function LeaderboardModal({
                 <tr>
                   <th>Sıra</th>
                   <th>Oyuncu</th>
-                  <th>{isWeek ? 'Kâr / zarar' : 'Chip'}</th>
+                  <th>{isWeek ? 'Kâr / zarar' : 'Çip'}</th>
                 </tr>
               </thead>
               <tbody>

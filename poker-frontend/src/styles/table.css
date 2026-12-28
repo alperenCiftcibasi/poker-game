@@ -42,7 +42,7 @@
   display: flex; align-items: center; justify-content: space-between;
   color: var(--pk-muted); font-size: 14px; margin-bottom: 8px; padding: 0 4px;
 }
-.pk-table-head .state { color: var(--pk-gold); font-weight: bold; text-transform: uppercase; letter-spacing: 1px; }
+.pk-table-head .state { color: var(--pk-gold); font-weight: bold; letter-spacing: 0.5px; }
 
 /* ============ Sit & Go bilgi şeridi ============ */
 .pk-tour {

@@ -20,6 +20,7 @@
   font-size: 16px;
   cursor: pointer;
 }
+.login-notice { margin: 0; padding: 10px 12px; border-radius: 8px; background: #1e5f3b; color: #fff; font-size: 15px; line-height: 1.4; }
 .login-credit {
   margin-top: 24px;
   font-size: 13px;

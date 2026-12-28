@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { SERVER_URL } from '../config';
+import { showToast } from '../utils/toast';
 
 function AdminPanel({ show, onClose, token }) {
   const [users, setUsers] = useState([]);
@@ -14,7 +15,7 @@ function AdminPanel({ show, onClose, token }) {
       
       if (!res.ok) {
         const errorData = await res.json();
-        alert(errorData.message || 'Kullanıcılar yüklenemedi');
+        showToast(errorData.message || 'Kullanıcılar yüklenemedi', 'error');
         return;
       }
       
@@ -22,7 +23,7 @@ function AdminPanel({ show, onClose, token }) {
       setUsers(data);
     } catch (error) {
       console.error('Kullanıcı yükleme hatası:', error);
-      alert('Kullanıcılar yüklenirken bir hata oluştu.');
+      showToast('Kullanıcılar yüklenirken bir hata oluştu.', 'error');
     } finally {
       setLoading(false);
     }
@@ -35,13 +36,13 @@ function AdminPanel({ show, onClose, token }) {
   }, [show, loadUsers]);
 
   const handleUpdateChips = async (userId, username) => {
-    const amount = prompt(`${username} için chip miktarı girin:\n(Eklemek için pozitif, çıkarmak için negatif sayı)`);
+    const amount = prompt(`${username} için çip miktarı girin:\n(Eklemek için pozitif, çıkarmak için negatif sayı)`);
     
     if (amount === null) return; // İptal
     
     const chipAmount = parseInt(amount);
     if (isNaN(chipAmount)) {
-      alert('Geçerli bir sayı girin!');
+      showToast('Geçerli bir sayı girin!', 'error');
       return;
     }
 
@@ -58,15 +59,15 @@ function AdminPanel({ show, onClose, token }) {
       const data = await res.json();
       
       if (!res.ok) {
-        alert(data.message || 'İşlem başarısız');
+        showToast(data.message || 'İşlem başarısız', 'error');
         return;
       }
 
-      alert(data.message);
+      showToast(data.message, 'success');
       loadUsers(); // Listeyi yenile
     } catch (error) {
       console.error('Chip güncelleme hatası:', error);
-      alert('İşlem sırasında bir hata oluştu.');
+      showToast('İşlem sırasında bir hata oluştu.', 'error');
     }
   };
 
@@ -77,7 +78,7 @@ function AdminPanel({ show, onClose, token }) {
 
     const chipAmount = parseInt(amount);
     if (isNaN(chipAmount)) {
-      alert('Geçerli bir sayı girin!');
+      showToast('Geçerli bir sayı girin!', 'error');
       return;
     }
 
@@ -94,15 +95,15 @@ function AdminPanel({ show, onClose, token }) {
       const data = await res.json();
 
       if (!res.ok) {
-        alert(data.message || 'İşlem başarısız');
+        showToast(data.message || 'İşlem başarısız', 'error');
         return;
       }
 
-      alert(data.message);
+      showToast(data.message, 'success');
       loadUsers(); // Listeyi yenile
     } catch (error) {
       console.error('Turnuva çipi güncelleme hatası:', error);
-      alert('İşlem sırasında bir hata oluştu.');
+      showToast('İşlem sırasında bir hata oluştu.', 'error');
     }
   };
 
@@ -125,15 +126,15 @@ function AdminPanel({ show, onClose, token }) {
       const data = await res.json();
       
       if (!res.ok) {
-        alert(data.message || 'İşlem başarısız');
+        showToast(data.message || 'İşlem başarısız', 'error');
         return;
       }
 
-      alert(data.message);
+      showToast(data.message, 'success');
       loadUsers(); // Listeyi yenile
     } catch (error) {
       console.error('Admin yetkisi değiştirme hatası:', error);
-      alert('İşlem sırasında bir hata oluştu.');
+      showToast('İşlem sırasında bir hata oluştu.', 'error');
     }
   };
 
@@ -155,7 +156,7 @@ function AdminPanel({ show, onClose, token }) {
       const data = await res.json();
 
       if (!res.ok) {
-        alert(data.message || 'İşlem başarısız');
+        showToast(data.message || 'İşlem başarısız', 'error');
         return;
       }
 
@@ -164,7 +165,7 @@ function AdminPanel({ show, onClose, token }) {
       loadUsers();
     } catch (error) {
       console.error('Şifre sıfırlama hatası:', error);
-      alert('İşlem sırasında bir hata oluştu.');
+      showToast('İşlem sırasında bir hata oluştu.', 'error');
     }
   };
 
@@ -182,15 +183,15 @@ function AdminPanel({ show, onClose, token }) {
       const data = await res.json();
       
       if (!res.ok) {
-        alert(data.message || 'Silme işlemi başarısız');
+        showToast(data.message || 'Silme işlemi başarısız', 'error');
         return;
       }
 
-      alert(data.message);
+      showToast(data.message, 'success');
       loadUsers(); // Listeyi yenile
     } catch (error) {
       console.error('Kullanıcı silme hatası:', error);
-      alert('İşlem sırasında bir hata oluştu.');
+      showToast('İşlem sırasında bir hata oluştu.', 'error');
     }
   };
 
@@ -213,15 +214,15 @@ function AdminPanel({ show, onClose, token }) {
       const data = await res.json();
       
       if (!res.ok) {
-        alert(data.message || 'İşlem başarısız');
+        showToast(data.message || 'İşlem başarısız', 'error');
         return;
       }
 
-      alert(data.message);
+      showToast(data.message, 'success');
       loadUsers(); // Listeyi yenile
     } catch (error) {
       console.error('Kullanıcı onaylama hatası:', error);
-      alert('İşlem sırasında bir hata oluştu.');
+      showToast('İşlem sırasında bir hata oluştu.', 'error');
     }
   };
 
@@ -244,7 +245,7 @@ function AdminPanel({ show, onClose, token }) {
                 <tr>
                   <th>ID</th>
                   <th>Kullanıcı Adı</th>
-                  <th>Chip</th>
+                  <th>Çip</th>
                   <th>Turnuva Çipi</th>
                   <th>Rol</th>
                   <th>Durum</th>
@@ -259,7 +260,7 @@ function AdminPanel({ show, onClose, token }) {
                     <td className="chips-cell">{user.chips} 🍪</td>
                     <td className="tournament-chips-cell">{user.tournamentChips ?? 0} 💎</td>
                     <td className="role-cell">
-                      {user.isAdmin ? <span className="admin-badge">ADMIN</span> : <span className="user-badge">USER</span>}
+                      {user.isAdmin ? <span className="admin-badge">Admin</span> : <span className="user-badge">Oyuncu</span>}
                     </td>
                     <td className="status-cell">
                       {user.isApproved ? (
@@ -290,7 +291,7 @@ function AdminPanel({ show, onClose, token }) {
                       <button
                         className="btn-admin btn-chips"
                         onClick={() => handleUpdateChips(user.id, user.username)}
-                        title="Chip Ekle/Çıkar"
+                        title="Çip Ekle/Çıkar"
                       >
                         💰
                       </button>

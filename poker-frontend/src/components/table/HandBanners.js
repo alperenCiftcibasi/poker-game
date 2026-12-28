@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { handName } from '../../utils/handName';
 
 // Oylama geri sayım göstergesi
 function VoteTimer({ expiresAt }) {
@@ -32,7 +33,7 @@ function HandBanners({
           {results.length === 0 ? `🏆 Kazanan: ${winners.join(', ')}` : results.map(r => (
             <div key={r.id}>
               🏆 {r.username} {r.amount} {chipIcon} kazandı
-              {r.hand && <span className="pk-winner-hand"> · {r.hand}</span>}
+              {r.hand && <span className="pk-winner-hand"> · {handName(r.hand)}</span>}
             </div>
           ))}
         </div>

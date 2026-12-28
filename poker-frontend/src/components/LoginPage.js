@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import { SERVER_URL } from '../config';
+import { showToast } from '../utils/toast';
 
 function LoginPage({ onLogin }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [isRegister, setIsRegister] = useState(false);
+  const [registered, setRegistered] = useState(false); // kayıt tamam, admin onayı bekleniyor
   // Admin şifreyi sıfırladı: geçici şifre doğru, yeni şifre bekleniyor. { message }
   const [reset, setReset] = useState(null);
   const [newPassword, setNewPassword] = useState('');
@@ -39,15 +41,15 @@ function LoginPage({ onLogin }) {
       });
       const data = await res.json();
       if (res.ok) {
-        alert('Kayıt başarılı! Admin onayı bekliyor. Onaylandıktan sonra giriş yapabilirsiniz.');
         setIsRegister(false);
+        setRegistered(true);
         setUsername('');
         setPassword('');
       } else {
-        alert(data.message || 'Kayıt başarısız');
+        showToast(data.message || 'Kayıt başarısız', 'error');
       }
     } catch (error) {
-      alert('Kayıt sunucusuna ulaşılamadı.');
+      showToast('Kayıt sunucusuna ulaşılamadı.', 'error');
     }
   };
 
@@ -91,6 +93,11 @@ function LoginPage({ onLogin }) {
     <div className="app">
       <h1>{isRegister ? 'Poker\'e Kayıt Ol' : 'Poker\'e Giriş Yap'}</h1>
       <form className="login-form" onSubmit={handleSubmit}>
+        {registered && !isRegister && (
+          <p className="login-notice" role="status">
+            ✅ Kaydınız alındı. Admin hesabınızı onayladıktan sonra giriş yapabilirsiniz.
+          </p>
+        )}
         <input 
           type="text" 
           value={username} 

@@ -2,6 +2,8 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { SERVER_URL } from '../config';
 import { chipIcon } from '../utils/currency';
+import { showToast } from '../utils/toast';
+import HelpButton from './Help';
 
 // Oyun durumunu Türkçe rozet metnine çevir
 function stateBadge(gameState, tournamentStatus) {
@@ -77,10 +79,10 @@ function LobbyPage({ socket, isConnected, token, user }) {
     const bb = Number(form.bigBlind);
     const minB = Number(form.minBuyIn);
     const maxB = Number(form.maxBuyIn);
-    if (!form.name.trim()) return alert('Masa adı gerekli.');
-    if (sb >= bb) return alert('Small Blind, Big Blind\'dan küçük olmalı.');
+    if (!form.name.trim()) return showToast('Masa adı gerekli.', 'error');
+    if (sb >= bb) return showToast('Small Blind, Big Blind\'dan küçük olmalı.', 'error');
     const isSitGo = form.format === 'sitgo';
-    if (!isSitGo && maxB > 0 && minB > maxB) return alert('Minimum giriş, maksimum girişten büyük olamaz.');
+    if (!isSitGo && maxB > 0 && minB > maxB) return showToast('Minimum giriş, maksimum girişten büyük olamaz.', 'error');
 
     setCreating(true);
     try {
@@ -108,14 +110,14 @@ function LobbyPage({ socket, isConnected, token, user }) {
       });
       const data = await res.json();
       if (!res.ok) {
-        alert(data.message || 'Masa oluşturulamadı.');
+        showToast(data.message || 'Masa oluşturulamadı.', 'error');
         return;
       }
       setShowCreate(false);
       setForm(EMPTY_FORM);
       loadTables();
     } catch (err) {
-      alert('Masa oluşturulurken bir hata oluştu.');
+      showToast('Masa oluşturulurken bir hata oluştu.', 'error');
     } finally {
       setCreating(false);
     }
@@ -139,12 +141,12 @@ function LobbyPage({ socket, isConnected, token, user }) {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        alert(data.message || 'Masa silinemedi.');
+        showToast(data.message || 'Masa silinemedi.', 'error');
         return;
       }
       loadTables();
     } catch (err) {
-      alert('Masa silinirken bir hata oluştu.');
+      showToast('Masa silinirken bir hata oluştu.', 'error');
     } finally {
       setDeletingId(null);
     }
@@ -158,6 +160,7 @@ function LobbyPage({ socket, isConnected, token, user }) {
           <span className={`lobby-conn ${isConnected ? 'ok' : 'off'}`}>
             {isConnected ? '🟢 Bağlı' : '🔴 Bağlantı yok'}
           </span>
+          <HelpButton />
           {user?.isAdmin && (
             <button className="lobby-create-btn" onClick={() => setShowCreate(s => !s)}>
               {showCreate ? '✕ Kapat' : '➕ Yeni Masa Oluştur'}

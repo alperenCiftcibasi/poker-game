@@ -16,6 +16,9 @@ import { TREATS } from './treats';
 import Avatar from './components/Avatar';
 import { chipIcon, stackIcon } from './utils/currency';
 import { SERVER_URL } from './config';
+import { showToast } from './utils/toast';
+import { handName } from './utils/handName';
+import Toasts from './components/Toasts';
 import { playSound, isMuted, toggleMute } from './utils/sounds';
 
 // Aksiyon logu için Türkçe etiketler (Faz 4.4)
@@ -215,7 +218,7 @@ function App() {
             const icon = stackIcon(state);
             // Log en yeniyi üste koyar; en büyük kazanç üstte kalsın diye tersten ekle
             [...state.results].reverse().forEach(r =>
-              addLog('winner', `🏆 ${r.username} ${r.amount} ${icon} kazandı${r.hand ? ` — ${r.hand}` : ''}`));
+              addLog('winner', `🏆 ${r.username} ${r.amount} ${icon} kazandı${r.hand ? ` — ${handName(r.hand)}` : ''}`));
             playSound('win');
           }
         } else if (state.gameState === 'pre-flop') {
@@ -327,10 +330,10 @@ function App() {
       newSocket.on('queued', (data) => {
         addLog('info', `⏳ Masa dolu — oturma sırasına alındınız (sıra #${data?.position ?? '?'}).`);
       });
-      newSocket.on('error', (message) => alert(`Sunucu Hatası: ${message}`));
+      newSocket.on('error', (message) => showToast(message, 'error'));
       // Masa admin tarafından silindi: masadaki/izleyen herkesi bilgilendir ve lobiye at.
       newSocket.on('tableClosed', (data) => {
-        alert(data?.message || 'Bu masa kapatıldı.');
+        showToast(data?.message || 'Bu masa kapatıldı.', 'error');
         setTableState(null);
         setMyCards([]);
         setMyHandRank('');
@@ -395,10 +398,10 @@ function App() {
       } else if (data.mustChangePassword) {
         return data;
       } else {
-        alert(data.message);
+        showToast(data.message, 'error');
       }
     } catch (error) {
-      alert('Giriş sunucusuna ulaşılamadı.');
+      showToast('Giriş sunucusuna ulaşılamadı.', 'error');
     }
   };
 
@@ -494,7 +497,7 @@ function App() {
     const { settings } = tableState;
     const max = settings.maxBuyIn > 0 ? settings.maxBuyIn - me.chips : 0; // 0 = sınırsız
     if (settings.maxBuyIn > 0 && max <= 0) {
-      alert(`Masadaki çipiniz zaten üst sınırda (${settings.maxBuyIn}).`);
+      showToast(`Masadaki çipiniz zaten üst sınırda (${settings.maxBuyIn}).`, 'error');
       return;
     }
     setTopUpInfo({
@@ -602,7 +605,7 @@ function App() {
         console.error('Leaderboard API hatası:', res.status, res.statusText);
         const errorData = await res.json().catch(() => ({ message: 'Bilinmeyen hata' }));
         console.error('Hata detayı:', errorData);
-        alert(`Leaderboard yüklenemedi: ${errorData.message || res.statusText}`);
+        showToast(`Lider tablosu yüklenemedi: ${errorData.message || res.statusText}`, 'error');
         setLeaderboardData([]); // Set to empty on error
         return;
       }
@@ -612,7 +615,7 @@ function App() {
       setLeaderboardData(data);
     } catch (error) {
       console.error('Leaderboard yüklenemedi:', error);
-      alert('Leaderboard yüklenirken bir hata oluştu.');
+      showToast('Lider tablosu yüklenirken bir hata oluştu.', 'error');
       setLeaderboardData([]); // Set to empty on error
     }
   };
@@ -633,7 +636,7 @@ function App() {
 
       if (!res.ok) {
         const errorData = await res.json().catch(() => ({ message: 'Bilinmeyen hata' }));
-        alert(`Turnuva lider tablosu yüklenemedi: ${errorData.message || res.statusText}`);
+        showToast(`Turnuva lider tablosu yüklenemedi: ${errorData.message || res.statusText}`, 'error');
         setTournamentLeaderboardData([]);
         return;
       }
@@ -642,7 +645,7 @@ function App() {
       setTournamentLeaderboardData(data);
     } catch (error) {
       console.error('Turnuva lider tablosu yüklenemedi:', error);
-      alert('Turnuva lider tablosu yüklenirken bir hata oluştu.');
+      showToast('Turnuva lider tablosu yüklenirken bir hata oluştu.', 'error');
       setTournamentLeaderboardData([]);
     }
   };
@@ -662,6 +665,7 @@ function App() {
   
   return (
     <div className="app-container">
+      <Toasts />
       {token && connectionStatus !== 'connected' && (
         <div className="connection-banner">
           {connectionStatus === 'connecting'
