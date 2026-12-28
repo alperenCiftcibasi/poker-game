@@ -35,7 +35,7 @@ function resizeImage(file, maxSize = 256, quality = 0.82) {
 
 // Giriş yapmış kullanıcının hesap ayarları: profil fotoğrafı, kullanıcı adı ve şifre.
 // Kullanıcı adı ve şifre değişikliği şifre doğrulaması gerektirir.
-function AccountModal({ show, onClose, token, user, onAccountUpdated, onAvatarUpdated, avatarVersion }) {
+function AccountModal({ show, onClose, token, user, onAccountUpdated, onAvatarUpdated, avatarVersion, socketId }) {
   const [tab, setTab] = useState('photo'); // 'photo' | 'username' | 'password'
 
   // --- Profil fotoğrafı ---
@@ -222,8 +222,8 @@ function AccountModal({ show, onClose, token, user, onAccountUpdated, onAvatarUp
       setPwError('Lütfen tüm alanları doldurun.');
       return;
     }
-    if (newPassword.length < 4) {
-      setPwError('Yeni şifre en az 4 karakter olmalıdır.');
+    if (newPassword.length < 8) {
+      setPwError('Yeni şifre en az 8 karakter olmalıdır.');
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -243,13 +243,14 @@ function AccountModal({ show, onClose, token, user, onAccountUpdated, onAvatarUp
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`
         },
-        body: JSON.stringify({ currentPassword, newPassword })
+        body: JSON.stringify({ currentPassword, newPassword, socketId })
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setPwError(data.message || 'Şifre değiştirilemedi.');
         return;
       }
+      onAccountUpdated?.({ token: data.token }); // eski token artık geçersiz
       setPwSuccess(data.message || 'Şifreniz başarıyla değiştirildi.');
       setCurrentPassword('');
       setNewPassword('');
@@ -425,7 +426,7 @@ function AccountModal({ show, onClose, token, user, onAccountUpdated, onAvatarUp
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   autoComplete="new-password"
-                  placeholder="En az 4 karakter"
+                  placeholder="En az 8 karakter"
                 />
               </label>
               <label className="acc-label">

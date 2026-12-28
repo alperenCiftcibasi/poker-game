@@ -30,6 +30,35 @@ const isConnectionError = (error) => error instanceof ConnectionError ||
 let ready = false;
 const isDbReady = () => ready;
 
+// Şema koruması: production'da düz sync() var olan tabloya sütun EKLEMEZ, sonradan gelen
+// sütunlar burada eklenir. Tekrar çalıştırılabilir ve iki veritabanında da çalışır. Hata
+// yutulmaz: eksik sütunla açılan sunucu her sorguda hata verirdi.
+const { TEXT, INTEGER, STRING } = Sequelize.DataTypes;
+const ADDED_COLUMNS = {
+    Users: {
+        avatar: { type: TEXT, allowNull: true },
+        tournamentChips: { type: INTEGER, allowNull: false, defaultValue: 0 },
+        tokenVersion: { type: INTEGER, allowNull: false, defaultValue: 0 }
+    },
+    Tables: {
+        type: { type: STRING, allowNull: false, defaultValue: 'normal' },
+        format: { type: STRING, allowNull: false, defaultValue: 'cash' },
+        startingStack: { type: INTEGER, allowNull: false, defaultValue: 0 },
+        levelMinutes: { type: INTEGER, allowNull: false, defaultValue: 0 }
+    }
+};
+const addMissingColumns = async () => {
+    const qi = sequelize.getQueryInterface();
+    for (const [tableName, columns] of Object.entries(ADDED_COLUMNS)) {
+        const existing = await qi.describeTable(tableName);
+        for (const [name, definition] of Object.entries(columns)) {
+            if (existing[name]) continue;
+            await qi.addColumn(tableName, name, definition);
+            console.log(`🛠️  ${tableName}.${name} sütunu eklendi.`);
+        }
+    }
+};
+
 // Tabloları hazırlar. Yalnız bağlantı hatalarında false döner; diğer hatalar fırlatılır.
 const prepareDB = async () => {
     try {
@@ -51,60 +80,7 @@ const prepareDB = async () => {
         }
         console.log('✅ Veritabanı tabloları hazır!');
 
-        // Şema koruması: `avatar` sütunu eski kurulumlarda olmayabilir. Production'da
-        // plain sync() var olan tabloya sütun EKLEMEZ; dev'de alter:true ekler ama bu
-        // guard her iki ortamda da idempotenttir. Diyalektten bağımsız çalışır.
-        try {
-            const qi = sequelize.getQueryInterface();
-            const table = await qi.describeTable('Users');
-            if (!table.avatar) {
-                await qi.addColumn('Users', 'avatar', {
-                    type: Sequelize.DataTypes.TEXT,
-                    allowNull: true
-                });
-                console.log('🛠️  Users.avatar sütunu eklendi.');
-            }
-        } catch (e) {
-            if (isConnectionError(e)) throw e; // sütun eksik kalmasın, baştan dene
-            console.warn('⚠️  avatar sütunu kontrolü atlandı:', e.message);
-        }
-
-        // Turnuva çipi para birimi için şema koruması. Avatar guard'ıyla aynı mantık:
-        // production'da plain sync() var olan tabloya sütun eklemez; bu guard idempotenttir.
-        try {
-            const qi = sequelize.getQueryInterface();
-            const usersTable = await qi.describeTable('Users');
-            if (!usersTable.tournamentChips) {
-                await qi.addColumn('Users', 'tournamentChips', {
-                    type: Sequelize.DataTypes.INTEGER,
-                    allowNull: false,
-                    defaultValue: 0
-                });
-                console.log('🛠️  Users.tournamentChips sütunu eklendi.');
-            }
-            const tablesTable = await qi.describeTable('Tables');
-            if (!tablesTable.type) {
-                await qi.addColumn('Tables', 'type', {
-                    type: Sequelize.DataTypes.STRING,
-                    allowNull: false,
-                    defaultValue: 'normal'
-                });
-                console.log('🛠️  Tables.type sütunu eklendi.');
-            }
-            const sitgoColumns = {
-                format: { type: Sequelize.DataTypes.STRING, defaultValue: 'cash' },
-                startingStack: { type: Sequelize.DataTypes.INTEGER, defaultValue: 0 },
-                levelMinutes: { type: Sequelize.DataTypes.INTEGER, defaultValue: 0 }
-            };
-            for (const [name, column] of Object.entries(sitgoColumns)) {
-                if (tablesTable[name]) continue;
-                await qi.addColumn('Tables', name, { ...column, allowNull: false });
-                console.log(`🛠️  Tables.${name} sütunu eklendi.`);
-            }
-        } catch (e) {
-            if (isConnectionError(e)) throw e; // sütun eksik kalmasın, baştan dene
-            console.warn('⚠️  turnuva çipi sütun kontrolü atlandı:', e.message);
-        }
+        await addMissingColumns();
 
         // NOT: Eskiden burada her boot'ta `UPDATE Users SET isApproved = 1 ...`
         // çalışıyordu; bu admin onay sistemini deldiği için kaldırıldı (B14).

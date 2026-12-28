@@ -44,16 +44,19 @@ function LoginPage({ onLogin }) {
           type="text" 
           value={username} 
           onChange={(e) => setUsername(e.target.value)} 
-          placeholder="Kullanıcı Adı"
+          placeholder={isRegister ? "Kullanıcı Adı (3-20 karakter)" : "Kullanıcı Adı"}
           required 
+          minLength={isRegister ? 3 : undefined}
+          maxLength={isRegister ? 20 : undefined}
         />
         <input 
           type="password" 
           value={password} 
           onChange={(e) => setPassword(e.target.value)} 
-          placeholder="Şifre"
+          placeholder={isRegister ? "Şifre (en az 8 karakter)" : "Şifre"}
           required
-          minLength="4"
+          minLength={isRegister ? 8 : undefined}
+          autoComplete={isRegister ? "new-password" : "current-password"}
         />
         <button type="submit">{isRegister ? 'KAYIT OL' : 'GİRİŞ YAP'}</button>
         <button 

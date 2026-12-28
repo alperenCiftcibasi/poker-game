@@ -5,7 +5,6 @@ const path = require('path');
 const fs = require('fs');
 const { Server } = require('socket.io');
 const cors = require('cors');
-const jwt = require('jsonwebtoken');
 
 // B15: JWT_SECRET olmadan sunucu güvenli çalışamaz — boot'ta durdur.
 if (!process.env.JWT_SECRET) {
@@ -35,6 +34,7 @@ const { seatOrQueue } = require('./game/seating');
 const { recordHand } = require('./game/handHistory');
 const { startTournament, finishTournament, recoverTournaments } = require('./game/tournamentStore');
 const safeOn = require('./game/safeOn');
+const { resolveSession, userRoom } = require('./middleware/session');
 
 // Son güvenlik ağı: gözden kaçan bir promise hatası (ör. anlık DB kesintisi) süreci
 // kapatıp bellekteki masaları silmesin; logla ve devam et.
@@ -190,21 +190,24 @@ async function launchTournament(table) {
     return result;
 }
 
-io.use((socket, next) => {
-    if (!isDbReady()) {
-        const error = new Error(MAINTENANCE_MESSAGE);
-        error.data = { maintenance: true };
-        return next(error);
-    }
-    const token = socket.handshake.auth.token;
+// İstemci bunu alınca oturumu silmez, kendiliğinden yeniden dener
+const maintenanceError = () => Object.assign(new Error(MAINTENANCE_MESSAGE), { data: { maintenance: true } });
+
+io.use(async (socket, next) => {
+    if (!isDbReady()) return next(maintenanceError());
+    const { token } = socket.handshake.auth;
     if (!token) return next(new Error('Token bulunamadı!'));
     try {
-        socket.user = jwt.verify(token, process.env.JWT_SECRET);
-        next();
-    } catch (error) { return next(new Error('Geçersiz token!')); }
+        socket.user = await resolveSession(token);
+    } catch (error) {
+        console.error('Soket oturumu doğrulanamadı:', error.message);
+        return next(maintenanceError());
+    }
+    next(socket.user ? undefined : new Error('Geçersiz token!'));
 });
 
 io.on('connection', (socket) => {
+    socket.join(userRoom(socket.user.id));
     // Tüm olaylar safeOn üzerinden dinlenir: bir handler'daki hata sunucuyu düşürmez.
     const on = (event, handler) => safeOn(socket, event, handler);
 

@@ -29,6 +29,12 @@ const User = sequelize.define('User', {
         type: DataTypes.BOOLEAN,
         defaultValue: false // Varsayılan olarak onaysız (admin onayı bekler)
     },
+    tokenVersion: {
+        // Şifre değişince artar; eski sürümü taşıyan oturumlar geçersiz olur (bkz. middleware/session.js)
+        type: DataTypes.INTEGER,
+        allowNull: false,
+        defaultValue: 0
+    },
     avatar: {
         // Profil fotoğrafı: istemcide küçültülüp sıkıştırılmış base64 data URL
         // (ör. "data:image/jpeg;base64,...."). Yoksa null → baş harf avatarı gösterilir.

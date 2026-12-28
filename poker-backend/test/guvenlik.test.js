@@ -1,0 +1,120 @@
+const { test, before, after, beforeEach } = require('node:test');
+const assert = require('node:assert');
+
+delete process.env.DATABASE_URL;
+process.env.SQLITE_PATH = ':memory:';
+process.env.JWT_SECRET = 'test-anahtari';
+process.env.RENDER = 'true'; // gerçek IP cf-connecting-ip başlığından okunur
+
+const express = require('express');
+const bcrypt = require('bcrypt');
+const jwt = require('jsonwebtoken');
+const { sequelize } = require('../config/db');
+const User = require('../models/User');
+const { resolveSession } = require('../middleware/session');
+
+const closed = []; // [kullanıcı odası, açık bırakılan soket]
+const io = {
+    in: (room) => ({
+        except: (id) => ({ disconnectSockets: () => closed.push([room, id]) }),
+        disconnectSockets: () => closed.push([room, null])
+    })
+};
+const PASSWORD = 'dogru-sifre-1';
+let server, base, ip = 0, hash;
+
+before(async () => {
+    await sequelize.sync();
+    hash = await bcrypt.hash(PASSWORD, 4);
+    const app = express().use(express.json());
+    app.set('io', io);
+    app.use('/auth', require('../routes/auth'));
+    app.use('/admin', require('../routes/admin'));
+    await new Promise(resolve => { server = app.listen(0, '127.0.0.1', resolve); });
+    base = `http://127.0.0.1:${server.address().port}`;
+});
+after(() => server.close());
+beforeEach(async () => {
+    ip++; // her test ayrı istemci: hız sınırları karışmasın
+    closed.length = 0;
+    await sequelize.truncate();
+    await User.create({ id: 1, username: 'yonetici', password: hash, isAdmin: true, isApproved: true });
+    await User.create({ id: 2, username: 'oyuncu', password: hash, isApproved: true });
+});
+
+async function call(method, path, { body, token, from = `10.0.0.${ip}` } = {}) {
+    const res = await fetch(base + path, {
+        method,
+        headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': from, ...(token && { Authorization: `Bearer ${token}` }) },
+        body: body && JSON.stringify(body)
+    });
+    return { status: res.status, ...(await res.json()) };
+}
+const login = (username, password = PASSWORD, options) => call('POST', '/auth/login', { body: { username, password }, ...options });
+
+test('Kayıt: zayıf şifre ve geçersiz ad reddedilir', async () => {
+    const register = (username, password) => call('POST', '/auth/register', { body: { username, password } });
+    for (const [name, password] of [
+        ['yeni', '1234567'], ['yeni', 'admin123'], ['yeni', 'aaaaaaaaaa'], ['yenioyuncu', 'YeniOyuncu'],
+        ['yeni', undefined], ['yeni', 12345678], ['yeni', 'ş'.repeat(40)], ['', 'guzel-sifre'], ['  a ', 'guzel-sifre'], [{ a: 1 }, 'guzel-sifre']
+    ]) {
+        assert.strictEqual((await register(name, password)).status, 400, `${JSON.stringify(name)} / ${password}`);
+    }
+    assert.strictEqual((await register(' yeni ', 'guzel-sifre')).status, 201);
+    assert.ok(await User.findOne({ where: { username: 'yeni' } }));
+});
+
+test('Eski kısa şifreli hesap girebilmeye devam eder', async () => {
+    await User.update({ password: await bcrypt.hash('1234', 4) }, { where: { id: 2 } });
+    assert.strictEqual((await login('oyuncu', '1234')).status, 200);
+    assert.strictEqual((await login('oyuncu ', '1234')).status, 200, 'sondaki boşluk engel değil');
+    assert.strictEqual((await login({ a: 1 }, '1234')).status, 400);
+});
+
+test('Şifre değişince eski oturumlar kapanır, işlemi yapan cihaz açık kalır', async () => {
+    const [phone, laptop] = [(await login('oyuncu')).token, (await login('oyuncu')).token];
+    const change = (token, body) => call('POST', '/auth/change-password', { token, body: { currentPassword: PASSWORD, ...body } });
+
+    assert.strictEqual((await change(laptop, { newPassword: 'kisa' })).status, 400);
+    assert.ok(await resolveSession(phone), 'başarısız deneme kimseyi çıkarmaz');
+
+    const result = await change(laptop, { newPassword: 'yepyeni-sifre', socketId: 'soket-1' });
+    assert.strictEqual(result.status, 200);
+    assert.deepStrictEqual(closed, [['user_2', 'soket-1']]);
+    assert.strictEqual((await call('GET', '/auth/me', { token: phone })).status, 401);
+    assert.strictEqual((await call('GET', '/auth/me', { token: laptop })).status, 401);
+    assert.strictEqual((await call('GET', '/auth/me', { token: result.token })).status, 200);
+});
+
+test('Sürüm taşımayan eski tokenlar şifre değişene kadar geçerlidir', async () => {
+    const old = jwt.sign({ id: 2, username: 'oyuncu' }, process.env.JWT_SECRET);
+    assert.strictEqual((await resolveSession(old)).id, 2);
+    await User.update({ tokenVersion: 1 }, { where: { id: 2 } });
+    assert.strictEqual(await resolveSession(old), null);
+    assert.strictEqual(await resolveSession('bozuk'), null);
+});
+
+test('Silinen hesabın oturumu hemen kapanır; admin yetkisi veritabanından okunur', async () => {
+    const [admin, player] = [(await login('yonetici')).token, (await login('oyuncu')).token];
+    assert.strictEqual((await call('DELETE', '/admin/user/1', { token: player })).status, 403);
+    assert.strictEqual((await call('DELETE', '/admin/user/2', { token: admin })).status, 200);
+    assert.deepStrictEqual(closed, [['user_2', null]]);
+    assert.strictEqual((await call('GET', '/auth/me', { token: player })).status, 401);
+
+    await User.update({ isAdmin: false }, { where: { id: 1 } });
+    assert.strictEqual((await call('DELETE', '/admin/user/1', { token: admin })).status, 403);
+});
+
+test('Veritabanı yanıt vermezse oturum geçersiz sayılmaz', async (t) => {
+    const { token } = await login('oyuncu');
+    t.mock.method(console, 'error', () => {});
+    t.mock.method(User, 'findByPk', () => Promise.reject(new Error('koptu')));
+    assert.strictEqual((await call('GET', '/auth/me', { token })).status, 503);
+});
+
+test('Deneme sınırı: birinin yanlış denemeleri başkasını kilitlemez, doğru girişler sayılmaz', async () => {
+    for (let i = 0; i < 22; i++) assert.strictEqual((await login('oyuncu', PASSWORD, { from: '10.1.0.1' })).status, 200);
+    for (let i = 0; i < 20; i++) assert.strictEqual((await login('oyuncu', 'yanlis', { from: '10.1.0.2' })).status, 400);
+    assert.strictEqual((await login('oyuncu', PASSWORD, { from: '10.1.0.2' })).status, 429);
+    assert.strictEqual((await login('oyuncu', PASSWORD, { from: '10.1.0.1' })).status, 200);
+});

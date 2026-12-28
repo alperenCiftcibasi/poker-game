@@ -2,6 +2,7 @@ const express = require('express');
 const User = require('../models/User');
 const { adjustBalance } = require('../game/bankroll');
 const verifyAdmin = require('../middleware/adminMiddleware');
+const { closeSessions } = require('../middleware/session');
 
 const router = express.Router();
 
@@ -142,6 +143,7 @@ router.delete('/user/:id', verifyAdmin, async (req, res) => {
         
         const username = user.username;
         await user.destroy();
+        closeSessions(req.app.get('io'), userId);
         
         res.status(200).json({
             message: `${username} kullanıcısı silindi.`

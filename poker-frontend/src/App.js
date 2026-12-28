@@ -167,7 +167,12 @@ function App() {
           newSocket.emit('viewTable', tableId);
         }
       });
-      newSocket.on('disconnect', () => setConnectionStatus('disconnected'));
+      newSocket.on('disconnect', (reason) => {
+        setConnectionStatus('disconnected');
+        // Sunucu oturumu kapattı (şifre başka cihazda değişti / hesap silindi). socket.io bu durumda
+        // kendiliğinden denemez; bağlanınca token reddedilir ve giriş ekranına düşülür.
+        if (reason === 'io server disconnect') newSocket.connect();
+      });
       newSocket.on('connect_error', (err) => {
         // Sunucu ayakta ama veritabanı henüz yok. Sunucu reddedince socket.io kendiliğinden
         // yeniden denemez, elle bağlan.
@@ -728,6 +733,7 @@ function App() {
         token={token}
         user={user}
         onAccountUpdated={handleAccountUpdated}
+        socketId={socket?.id}
         onAvatarUpdated={handleAvatarUpdated}
         avatarVersion={avatarVersion}
       />

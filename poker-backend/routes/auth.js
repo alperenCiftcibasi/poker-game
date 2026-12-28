@@ -1,26 +1,41 @@
 const express = require('express');
 const bcrypt = require('bcrypt');
-const jwt = require('jsonwebtoken');
-const rateLimit = require('express-rate-limit');
+const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 const User = require('../models/User');
 const verifyToken = require('../middleware/authMiddleware');
+const { issueToken, closeSessions } = require('../middleware/session');
+const { passwordError, usernameError } = require('../middleware/credentials');
 
 const router = express.Router();
 
-// B16: Kaba kuvvet / spam saldırılarına karşı auth uçlarında hız sınırı.
-// IP başına 15 dakikada en fazla 20 deneme.
-const authLimiter = rateLimit({
+// Render'da istekler vekil sunucudan gelir: req.ip herkes için aynı olabilir, o zaman birinin
+// yanlış denemeleri herkesi kilitlerdi. Gerçek IP'yi Cloudflare bu başlığa yazar (istemci
+// değiştiremez). Render dışında başlığa güvenilmez, herkes uydurabilir.
+const clientIp = (req) => (process.env.RENDER && req.get('cf-connecting-ip')) || req.ip;
+
+// B16: Kaba kuvvet / spam saldırılarına karşı hız sınırı: her uçta IP başına 15 dakikada
+// en fazla 20 deneme.
+const limiter = (options) => rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 20,
     standardHeaders: true,
     legacyHeaders: false,
-    message: { message: 'Çok fazla deneme yaptınız. Lütfen 15 dakika sonra tekrar deneyin.' }
+    keyGenerator: (req) => ipKeyGenerator(clientIp(req)),
+    message: { message: 'Çok fazla deneme yaptınız. Lütfen 15 dakika sonra tekrar deneyin.' },
+    ...options
 });
+const registerLimiter = limiter();
+// Yalnız başarısız denemeler sayılır: aynı evden oynayanlar birbirini kilitlemesin
+const loginLimiter = limiter({ skipSuccessfulRequests: true });
+const accountLimiter = limiter({ skipSuccessfulRequests: true });
 
 // 🟢 KAYIT OL API'si
-router.post('/register', authLimiter, async (req, res) => {
+router.post('/register', registerLimiter, async (req, res) => {
     try {
-        const { username, password } = req.body;
+        const username = typeof req.body.username === 'string' ? req.body.username.trim() : '';
+        const { password } = req.body;
+        const invalid = usernameError(username) || passwordError(password, username);
+        if (invalid) return res.status(400).json({ message: invalid });
 
         // 1. Bu kullanıcı adı daha önce alınmış mı?
         const existingUser = await User.findOne({ where: { username } });
@@ -57,12 +72,16 @@ router.post('/register', authLimiter, async (req, res) => {
 });
 
 // 🔵 GİRİŞ YAP API'si
-router.post('/login', authLimiter, async (req, res) => {
+router.post('/login', loginLimiter, async (req, res) => {
     try {
         const { username, password } = req.body;
+        if (typeof username !== 'string' || typeof password !== 'string') {
+            return res.status(400).json({ message: 'Kullanıcı adı ve şifre gereklidir.' });
+        }
 
-        // 1. Kullanıcı veritabanında var mı?
-        const user = await User.findOne({ where: { username } });
+        // 1. Kullanıcı veritabanında var mı? (telefon klavyeleri adın sonuna boşluk ekleyebiliyor)
+        const user = await User.findOne({ where: { username } })
+            || await User.findOne({ where: { username: username.trim() } });
         if (!user) {
             return res.status(404).json({ message: 'Kullanıcı bulunamadı.' });
         }
@@ -79,11 +98,7 @@ router.post('/login', authLimiter, async (req, res) => {
         }
 
         // 4. Her şey doğruysa JWT Token (Giriş Kartı) oluştur
-        const token = jwt.sign(
-            { id: user.id, username: user.username },
-            process.env.JWT_SECRET,
-            { expiresIn: '1d' } // Token 1 gün boyunca geçerli olacak
-        );
+        const token = issueToken(user); // 1 gün geçerli
 
         res.status(200).json({
             message: 'Giriş başarılı!',
@@ -193,18 +208,17 @@ router.delete('/avatar', verifyToken, async (req, res) => {
 });
 
 // ✏️ KULLANICI ADI DEĞİŞTİR API'si (şifre doğrulaması gerekir)
-router.post('/change-username', authLimiter, verifyToken, async (req, res) => {
+router.post('/change-username', accountLimiter, verifyToken, async (req, res) => {
     try {
         const { currentPassword, newUsername } = req.body;
 
         // 1. Temel doğrulama
-        if (!currentPassword || !newUsername) {
+        if (typeof currentPassword !== 'string' || !newUsername) {
             return res.status(400).json({ message: 'Mevcut şifre ve yeni kullanıcı adı gereklidir.' });
         }
         const trimmed = String(newUsername).trim();
-        if (trimmed.length < 3 || trimmed.length > 20) {
-            return res.status(400).json({ message: 'Kullanıcı adı 3-20 karakter olmalıdır.' });
-        }
+        const invalid = usernameError(trimmed);
+        if (invalid) return res.status(400).json({ message: invalid });
 
         // 2. Kullanıcıyı bul
         const user = await User.findByPk(req.user.id);
@@ -235,11 +249,7 @@ router.post('/change-username', authLimiter, verifyToken, async (req, res) => {
 
         // 7. Kullanıcı adı JWT içinde tutulduğu için taze token üret (eski token eski adı taşır).
         //    Frontend bu token'ı kaydedip socket'i yeni adla yeniden bağlar.
-        const newToken = jwt.sign(
-            { id: user.id, username: user.username },
-            process.env.JWT_SECRET,
-            { expiresIn: '1d' }
-        );
+        const newToken = issueToken(user);
 
         res.status(200).json({
             message: 'Kullanıcı adınız başarıyla değiştirildi.',
@@ -253,16 +263,14 @@ router.post('/change-username', authLimiter, verifyToken, async (req, res) => {
 });
 
 // 🔑 ŞİFRE DEĞİŞTİR API'si (giriş yapmış kullanıcı kendi şifresini değiştirir)
-router.post('/change-password', authLimiter, verifyToken, async (req, res) => {
+router.post('/change-password', accountLimiter, verifyToken, async (req, res) => {
     try {
-        const { currentPassword, newPassword } = req.body;
+        // socketId: bu cihazın soketi; diğer cihazlar kapatılırken açık kalır
+        const { currentPassword, newPassword, socketId } = req.body;
 
         // 1. Temel doğrulama
-        if (!currentPassword || !newPassword) {
+        if (typeof currentPassword !== 'string' || !newPassword) {
             return res.status(400).json({ message: 'Mevcut ve yeni şifre gereklidir.' });
-        }
-        if (typeof newPassword !== 'string' || newPassword.length < 4) {
-            return res.status(400).json({ message: 'Yeni şifre en az 4 karakter olmalıdır.' });
         }
 
         // 2. Kullanıcıyı bul (token'dan gelen id ile)
@@ -277,6 +285,9 @@ router.post('/change-password', authLimiter, verifyToken, async (req, res) => {
             return res.status(400).json({ message: 'Mevcut şifreniz hatalı.' });
         }
 
+        const invalid = passwordError(newPassword, user.username);
+        if (invalid) return res.status(400).json({ message: invalid });
+
         // 4. Yeni şifre eskisiyle aynı olmasın
         const isSame = await bcrypt.compare(newPassword, user.password);
         if (isSame) {
@@ -286,9 +297,14 @@ router.post('/change-password', authLimiter, verifyToken, async (req, res) => {
         // 5. Yeni şifreyi kriptola ve kaydet
         const salt = await bcrypt.genSalt(10);
         user.password = await bcrypt.hash(newPassword, salt);
+        user.tokenVersion += 1; // eski tokenlar geçersiz
         await user.save();
+        closeSessions(req.app.get('io'), user.id, socketId);
 
-        res.status(200).json({ message: 'Şifreniz başarıyla değiştirildi.' });
+        res.status(200).json({
+            message: 'Şifreniz değiştirildi. Diğer cihazlardaki oturumlar kapatıldı.',
+            token: issueToken(user) // bu cihaz oturumda kalır
+        });
     } catch (error) {
         console.error('Şifre Değiştirme Hatası:', error);
         res.status(500).json({ message: 'Sunucu hatası oluştu.' });
