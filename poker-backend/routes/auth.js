@@ -3,6 +3,7 @@ const bcrypt = require('bcrypt');
 const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 const User = require('../models/User');
 const verifyToken = require('../middleware/authMiddleware');
+const { ensureStartRows } = require('../game/chipLog');
 const { issueToken, closeSessions } = require('../middleware/session');
 const { passwordError, usernameError, setPassword } = require('../middleware/credentials');
 
@@ -58,6 +59,8 @@ router.post('/register', registerLimiter, async (req, res) => {
             isAdmin: isFirstUser, // İlk kullanıcı otomatik admin
             isApproved: isFirstUser // İlk kullanıcı otomatik onaylı
         });
+        // Yazılamazsa kayıt bozulmasın; sunucu açılışında tamamlanır
+        await ensureStartRows([newUser]).catch(error => console.error('Başlangıç bakiyesi kaydedilemedi:', error));
 
         res.status(201).json({ 
             message: isFirstUser 

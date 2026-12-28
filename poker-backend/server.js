@@ -33,6 +33,7 @@ const { chipCol, persistSeat, persistTable, chargeTreat, withUserLock } = requir
 const { seatOrQueue } = require('./game/seating');
 const { recordHand } = require('./game/handHistory');
 const { awardBadges } = require('./game/badges');
+const { ensureStartRows } = require('./game/chipLog');
 const { startTournament, finishTournament, recoverTournaments } = require('./game/tournamentStore');
 const safeOn = require('./game/safeOn');
 const { resolveSession, userRoom } = require('./middleware/session');
@@ -98,6 +99,7 @@ connectDB()
         console.error('❌ Veritabanı hazırlanamadı:', error);
         process.exit(1);
     })
+    .then(() => ensureStartRows().catch(error => console.error('Çip kaydı başlangıcı yazılamadı:', error)))
     .then(() => recoverTournaments(bootTime).catch(error => console.error('Turnuva iadesi başarısız:', error)))
     .then(startCronJobs);
 
@@ -114,6 +116,7 @@ const REACTIONS = ['👍', '👏', '😂', '😮', '😭', '😡', '🔥', '🍀
 // Turnuva masasında oturulsa bile bedel HER ZAMAN normal çip (User.chips) ile ödenir;
 // turnuva çipine dokunulmaz.
 const TREAT_COSTS = { tea: 50, ayran: 50 };
+const TREAT_NAMES = { tea: 'Çay', ayran: 'Ayran' };
 
 // Yalnız oyuncunun kendisine: kasasındaki çip ve bekleyen çip eklemesi (herkese açık state'te yok).
 function emitSeatInfo(io, player) {
@@ -327,7 +330,7 @@ io.on('connection', (socket) => {
 
         socket.lastTeaAt = now;
 
-        const charge = await chargeTreat(socket.user.id, cost);
+        const charge = await chargeTreat(socket.user.id, cost, `${TREAT_NAMES[item]} → ${target.id === socket.user.id ? 'kendine' : target.username}`);
         if (!charge.success) return socket.emit('error', charge.message);
         // Gönderen başka bir masada oturuyorsa kasa/yığın değişimini orada da yansıt
         if (charge.table && charge.table !== table) broadcastTableUpdate(io, charge.table);

@@ -1,10 +1,17 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { SERVER_URL } from '../config';
 import { showToast } from '../utils/toast';
+import ChipLog from './ChipLog';
+
+const BACKUP_REMINDER_DAYS = 7;
 
 function AdminPanel({ show, onClose, token }) {
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [chipLog, setChipLog] = useState(null); // 📜 açık hareket listesi: { userId?, username? }
+  const [chipLogType, setChipLogType] = useState('normal');
+  const [lastBackup, setLastBackup] = useState(undefined); // ISO tarih | null = hiç alınmadı | undefined = bilinmiyor
+  const [backingUp, setBackingUp] = useState(false);
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -32,8 +39,37 @@ function AdminPanel({ show, onClose, token }) {
   useEffect(() => {
     if (show) {
       loadUsers();
+      setChipLog(null);
+      fetch(`${SERVER_URL}/api/admin/backup/last`, { headers: { Authorization: `Bearer ${token}` } })
+        .then(res => (res.ok ? res.json() : {}))
+        .then(data => setLastBackup(data.at))
+        .catch(() => {}); // yalnız hatırlatma satırı görünmez
     }
-  }, [show, loadUsers]);
+  }, [show, loadUsers, token]);
+
+  // 💾 Bütün veritabanını JSON dosyası olarak indir
+  const handleBackup = async () => {
+    setBackingUp(true);
+    try {
+      const res = await fetch(`${SERVER_URL}/api/admin/backup`, { headers: { Authorization: `Bearer ${token}` } });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const url = URL.createObjectURL(await res.blob());
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `poker-yedek-${new Date().toLocaleDateString('en-CA')}.json`; // 2026-12-28
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      setLastBackup(new Date().toISOString());
+      showToast('Yedek indirildi. Dosyayı kimseyle paylaşmayın.', 'success');
+    } catch (error) {
+      console.error('Yedek hatası:', error);
+      showToast('Yedek indirilemedi. Lütfen tekrar deneyin.', 'error');
+    } finally {
+      setBackingUp(false);
+    }
+  };
 
   const handleUpdateChips = async (userId, username) => {
     const amount = prompt(`${username} için çip miktarı girin:\n(Eklemek için pozitif, çıkarmak için negatif sayı)`);
@@ -228,6 +264,8 @@ function AdminPanel({ show, onClose, token }) {
 
   if (!show) return null;
 
+  const backupAge = lastBackup ? (Date.now() - new Date(lastBackup)) / 86400000 : Infinity;
+
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal-content admin-panel-modal" onClick={(e) => e.stopPropagation()}>
@@ -237,7 +275,40 @@ function AdminPanel({ show, onClose, token }) {
         </div>
         
         <div className="admin-panel-content">
-          {loading ? (
+          <div className="admin-tools">
+            {chipLog ? (
+              <button onClick={() => setChipLog(null)}>← Oyuncular</button>
+            ) : (
+              <button onClick={() => setChipLog({})}>📜 Çip hareketleri</button>
+            )}
+            <button onClick={handleBackup} disabled={backingUp}>{backingUp ? 'Hazırlanıyor…' : '💾 Yedek indir'}</button>
+            {lastBackup !== undefined && (
+              <span className={backupAge > BACKUP_REMINDER_DAYS ? 'late' : ''}>
+                {lastBackup
+                  ? `Son yedek: ${new Date(lastBackup).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long' })}`
+                  : 'Henüz yedek alınmadı'}
+                {backupAge > BACKUP_REMINDER_DAYS && ' · yeni yedek alın'}
+              </span>
+            )}
+          </div>
+          {chipLog ? (
+            <>
+              <div className="admin-log-head">
+                <strong>{chipLog.username ? `${chipLog.username} · çip hareketleri` : 'Tüm oyuncuların son hareketleri'}</strong>
+                {chipLog.userId && (
+                  <select value={chipLogType} onChange={(e) => setChipLogType(e.target.value)} aria-label="Çip türü">
+                    <option value="normal">🍪 Normal</option>
+                    <option value="tournament">💎 Turnuva çipi</option>
+                  </select>
+                )}
+              </div>
+              <ChipLog
+                token={token}
+                path={chipLog.userId ? `/api/admin/chip-log?userId=${chipLog.userId}&type=${chipLogType}` : '/api/admin/chip-log'}
+                icon={chipLog.userId ? (chipLogType === 'tournament' ? '💎' : '🍪') : undefined}
+              />
+            </>
+          ) : loading ? (
             <p className="loading-text">Yükleniyor...</p>
           ) : (
             <table className="admin-table">
@@ -310,6 +381,13 @@ function AdminPanel({ show, onClose, token }) {
                         🎖️
                       </button>
                       <button
+                        className="btn-admin btn-chip-log"
+                        onClick={() => setChipLog({ userId: user.id, username: user.username })}
+                        title="Çip Hareketleri"
+                      >
+                        📜
+                      </button>
+                      <button
                         className="btn-admin btn-reset-password"
                         onClick={() => handleResetPassword(user.id, user.username)}
                         title="Şifreyi Sıfırla"
@@ -351,6 +429,13 @@ const styles = `
     max-height: calc(85vh - 80px);
     overflow-y: auto;
   }
+
+  .admin-tools, .admin-log-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; color: #ecf0f1; }
+  .admin-tools button { padding: 9px 14px; border: none; border-radius: 6px; background: #2980b9; color: #fff; font-size: 14px; font-weight: bold; cursor: pointer; }
+  .admin-tools button:disabled { opacity: 0.6; cursor: wait; }
+  .admin-tools span { font-size: 13px; color: #bdc3c7; }
+  .admin-tools span.late { color: #f5b041; font-weight: bold; }
+  .admin-log-head select { margin-left: auto; padding: 7px 10px; border-radius: 6px; border: 1px solid #46627f; background: #34495e; color: #ecf0f1; }
 
   .loading-text {
     text-align: center;

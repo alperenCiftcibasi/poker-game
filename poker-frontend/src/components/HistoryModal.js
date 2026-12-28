@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { MiniCard } from './table/Card';
+import ChipLog from './ChipLog';
 import { SERVER_URL } from '../config';
 import { chipIcon } from '../utils/currency';
 import { handName } from '../utils/handName';
@@ -92,7 +93,7 @@ function BadgesView({ badges }) {
   );
 }
 
-const TITLES = { stats: 'İstatistiklerim', hands: 'El Geçmişim', badges: 'Rozetlerim' };
+const TITLES = { stats: 'İstatistiklerim', hands: 'El Geçmişim', badges: 'Rozetlerim', chips: 'Çip Hareketlerim' };
 
 function HandDetail({ hand, icon }) {
   const names = Object.fromEntries(hand.players.map(p => [p.id, p.username]));
@@ -152,7 +153,7 @@ function HandRow({ hand, icon, open, onToggle }) {
 
 // 📊 Kişisel istatistikler + son 30 günün el geçmişi. Normal çip, turnuva çipi ve Sit & Go ayrı gösterilir.
 function HistoryModal({ show, onClose, token }) {
-  const [tab, setTab] = useState('stats'); // 'stats' | 'hands' | 'badges'
+  const [tab, setTab] = useState('stats'); // 'stats' | 'hands' | 'badges' | 'chips'
   const [type, setType] = useState('normal'); // 'normal' | 'tournament' | 'sitgo'
   const [stats, setStats] = useState(null);
   const [hands, setHands] = useState(null);
@@ -202,6 +203,8 @@ function HistoryModal({ show, onClose, token }) {
 
   if (!show) return null;
 
+  // Sit & Go giriş ve ödülleri normal/turnuva çipi hareketlerinin içinde görünür
+  const chipType = type === 'tournament' ? 'tournament' : 'normal';
   const icon = TYPE_ICONS[type] || chipIcon(type);
 
   const loadMore = async () => {
@@ -228,15 +231,18 @@ function HistoryModal({ show, onClose, token }) {
           <button className={tab === 'stats' ? 'active' : ''} onClick={() => setTab('stats')}>İstatistik</button>
           <button className={tab === 'hands' ? 'active' : ''} onClick={() => setTab('hands')}>El Geçmişi</button>
           <button className={tab === 'badges' ? 'active' : ''} onClick={() => setTab('badges')}>Rozetler</button>
-          {tab !== 'badges' && <select value={type} onChange={(e) => setType(e.target.value)} disabled={loadingMore} aria-label="Çip türü">
+          <button className={tab === 'chips' ? 'active' : ''} onClick={() => setTab('chips')}>Çipler</button>
+          {tab !== 'badges' && <select value={tab === 'chips' ? chipType : type} onChange={(e) => setType(e.target.value)} disabled={loadingMore} aria-label="Çip türü">
             <option value="normal">🍪 Normal</option>
             <option value="tournament">💎 Turnuva çipi</option>
-            <option value="sitgo">🏆 Sit &amp; Go</option>
+            {tab !== 'chips' && <option value="sitgo">🏆 Sit &amp; Go</option>}
           </select>}
         </div>
         <div className="hist-body">
-          {error && tab !== 'badges' && <p className="hist-error">{error}</p>}
-          {tab === 'badges' ? (
+          {error && ['stats', 'hands'].includes(tab) && <p className="hist-error">{error}</p>}
+          {tab === 'chips' ? (
+            <ChipLog path={`/api/stats/chips?type=${chipType}`} token={token} icon={chipIcon(chipType)} />
+          ) : tab === 'badges' ? (
             badges ? <BadgesView badges={badges} />
               : <p className="hist-empty">{badgesError ? 'Rozetler yüklenemedi. Lütfen tekrar deneyin.' : 'Yükleniyor…'}</p>
           ) : !stats || !hands ? (

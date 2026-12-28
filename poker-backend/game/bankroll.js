@@ -6,8 +6,11 @@
 //     koyduğu çip. DB'ye her zaman bu toplam yazılır; el yarıda kalırsa kimse çip kaybetmez.
 //  2) Bir kullanıcının bakiye işlemleri kullanıcı kilidiyle SIRAYLA yapılır; aynı anda gelen
 //     iki istek birbirinin yazdığını ezemez, iki masaya birden oturamaz.
+//  3) Masa dışındaki her değişim ChipLog'a da yazılır (admin, gece yenilemesi, ısmarlama, turnuva).
 
+const { sequelize } = require('../config/db');
 const User = require('../models/User');
+const ChipLog = require('../models/ChipLog');
 const { activeTables, findSeatedTable } = require('./tableRegistry');
 
 // Masanın para birimi hangi DB sütununa yazılır: turnuva masası → tournamentChips, aksi → chips.
@@ -56,6 +59,15 @@ async function withRetry(fn) {
 const writeBalance = (userId, col, getValue) =>
     withRetry(() => User.update({ [col]: getValue() }, { where: { id: userId } }));
 
+// Bakiyeyi ve hareket kaydını birlikte yazar: biri yazılamazsa diğeri de yazılmaz.
+// entry: { kind, amount, note? }
+const writeLogged = (userId, col, getValue, entry) =>
+    withRetry(() => sequelize.transaction(async (transaction) => {
+        const balance = getValue();
+        await User.update({ [col]: balance }, { where: { id: userId }, transaction });
+        await ChipLog.create({ ...entry, userId, currency: col, balance }, { transaction });
+    }));
+
 // Bir koltuğun güncel bakiyesini DB'ye yazar. Hata fırlatmaz (loglar).
 function persistSeat(table, player) {
     // Sit & Go'da kasa her değiştiğinde zaten anında yazılır. Burada yeniden yazmak, deploy sırasında
@@ -93,8 +105,16 @@ function creditHolder(userId, col, delta) {
     if (holder) holder.bankChips = (holder.bankChips || 0) + delta;
 }
 
-// Kilit ALTINDA çağrılır. Bakiyeyi delta kadar değiştirir.
-async function applyDelta(userId, col, delta) {
+// Güncel toplam bakiye: oturan oyuncuda bellekten, diğerlerinde DB'den. Hesap yoksa null.
+async function getBalance(userId, col) {
+    const seat = findSeat(userId, col);
+    if (seat) return seatBalance(seat.table, seat.player);
+    return (await User.findByPk(userId, { attributes: [col] }))?.[col] ?? null;
+}
+
+// Kilit ALTINDA çağrılır. Bakiyeyi delta kadar değiştirir. reason: { kind, note? }
+async function applyDelta(userId, col, delta, reason) {
+    const entry = { ...reason, amount: delta };
     const seat = findSeat(userId, col);
     if (seat) {
         const { table, player } = seat;
@@ -105,7 +125,7 @@ async function applyDelta(userId, col, delta) {
         }
         player.bankChips = bank + delta;
         try {
-            await writeBalance(userId, col, () => seatBalance(table, player));
+            await writeLogged(userId, col, () => seatBalance(table, player), entry);
         } catch (error) {
             player.bankChips -= delta;
             throw error;
@@ -123,7 +143,7 @@ async function applyDelta(userId, col, delta) {
         return { success: false, message: `Oyuncu oturma sırasında; kasasından en fazla ${queued.bankChips} çip düşülebilir.` };
     }
 
-    await writeBalance(userId, col, () => balance);
+    await writeLogged(userId, col, () => balance, entry);
 
     // Kuyruktaki kayıt bakiyenin kopyasını taşır → onu da güncelle. Yazma sürerken
     // sırası gelip oturtulduysa aynı farkı koltuğuna uygula.
@@ -132,31 +152,28 @@ async function applyDelta(userId, col, delta) {
 }
 
 // Bakiyeye ekle/çıkar (admin). Oyuncu masadaysa kasasına işlenir, sonraki kayıtta ezilmez.
-function adjustBalance(userId, col, delta) {
-    return withUserLock(userId, () => applyDelta(userId, col, delta));
+function adjustBalance(userId, col, delta, note = '') {
+    return withUserLock(userId, () => applyDelta(userId, col, delta, { kind: 'admin', note }));
 }
 
 // Bakiye min'in altındaysa min'e tamamlar. Eklenen miktarı döndürür.
 function topUpTo(userId, col, min) {
     return withUserLock(userId, async () => {
-        const seat = findSeat(userId, col);
-        const current = seat
-            ? seatBalance(seat.table, seat.player)
-            : (await User.findByPk(userId))?.[col];
+        const current = await getBalance(userId, col);
         if (current == null || current >= min) return 0;
-        const result = await applyDelta(userId, col, min - current);
+        const result = await applyDelta(userId, col, min - current, { kind: 'refill' });
         return result.success ? min - current : 0;
     });
 }
 
 // 🍵 Ismarlama bedeli: HER ZAMAN normal çip. Normal masada oturan önce kasasından,
 // yetmezse yığınından öder; diğerleri doğrudan bakiyesinden.
-function chargeTreat(userId, cost) {
+function chargeTreat(userId, cost, note = '') {
     return withUserLock(userId, async () => {
         const insufficient = { success: false, message: `Ismarlamak için ${cost} çip gerekiyor; bakiyeniz yetersiz.` };
         const seat = findSeat(userId, 'chips');
         if (!seat) {
-            const result = await applyDelta(userId, 'chips', -cost);
+            const result = await applyDelta(userId, 'chips', -cost, { kind: 'treat', note });
             return result.success ? result : insufficient;
         }
 
@@ -172,10 +189,10 @@ function chargeTreat(userId, cost) {
         }
         player.bankChips = bank - (cost - fromStack);
         player.chips -= fromStack;
-        await writeBalance(userId, 'chips', () => seatBalance(table, player))
+        await writeLogged(userId, 'chips', () => seatBalance(table, player), { kind: 'treat', amount: -cost, note })
             .catch(error => console.error(`Ismarlama kaydedilemedi (kullanıcı ${userId}):`, error)); // el sonunda yeniden yazılır
         return { success: true, table };
     });
 }
 
-module.exports = { chipCol, seatBalance, withUserLock, withUserLocks, withRetry, creditHolder, persistSeat, persistTable, adjustBalance, topUpTo, chargeTreat };
+module.exports = { chipCol, seatBalance, getBalance, withUserLock, withUserLocks, withRetry, creditHolder, persistSeat, persistTable, adjustBalance, topUpTo, chargeTreat };

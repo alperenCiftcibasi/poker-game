@@ -12,6 +12,9 @@ const jwt = require('jsonwebtoken');
 const { sequelize } = require('../config/db');
 const User = require('../models/User');
 const { resolveSession } = require('../middleware/session');
+// Rotalar bütün modelleri yükler; sync()'ten önce gelmeli ki tabloları oluşsun
+const authRoutes = require('../routes/auth');
+const adminRoutes = require('../routes/admin');
 
 const closed = []; // [kullanıcı odası, açık bırakılan soket]
 const io = {
@@ -28,8 +31,8 @@ before(async () => {
     hash = await bcrypt.hash(PASSWORD, 4);
     const app = express().use(express.json());
     app.set('io', io);
-    app.use('/auth', require('../routes/auth'));
-    app.use('/admin', require('../routes/admin'));
+    app.use('/auth', authRoutes);
+    app.use('/admin', adminRoutes);
     await new Promise(resolve => { server = app.listen(0, '127.0.0.1', resolve); });
     base = `http://127.0.0.1:${server.address().port}`;
 });
@@ -128,6 +131,23 @@ test('Şifre sıfırlama: geçici şifre yalnız yeni şifre belirlemeye yarar',
     assert.strictEqual((await call('GET', '/auth/me', { token: done.token })).status, 200);
     assert.strictEqual((await login('oyuncu', temp)).status, 400, 'geçici şifre bir kez kullanılır');
     assert.strictEqual((await login('oyuncu', 'yepyeni-sifre')).status, 200);
+});
+
+test('Yedek ve çip hareketleri yalnız admine açık; oyuncu kaydolunca başlangıç kaydı oluşur', async () => {
+    const [admin, player] = [(await login('yonetici')).token, (await login('oyuncu')).token];
+    for (const path of ['/admin/backup', '/admin/backup/last', '/admin/chip-log', '/admin/chip-log?userId=1']) {
+        assert.strictEqual((await call('GET', path)).status, 401, path);
+        assert.strictEqual((await call('GET', path, { token: player })).status, 403, path);
+    }
+    assert.strictEqual((await call('GET', '/admin/backup/last', { token: admin })).at, null);
+    const backup = await call('GET', '/admin/backup', { token: admin });
+    assert.strictEqual(backup.tables.User.length, 2);
+    assert.strictEqual((await call('GET', '/admin/backup/last', { token: admin })).at, backup.createdAt);
+
+    const { user } = await call('POST', '/auth/register', { body: { username: 'yeni', password: 'guzel-sifre' } });
+    await call('POST', '/admin/update-chips', { token: admin, body: { userId: user.id, amount: 5 } });
+    const { items } = await call('GET', `/admin/chip-log?userId=${user.id}`, { token: admin });
+    assert.deepStrictEqual(items.map(i => [i.kind, i.amount, i.balance, i.note]), [['admin', 5, 3005, 'yonetici'], ['start', 0, 3000, '']]);
 });
 
 test('Normal girişte newPassword şifreyi değiştirmez', async () => {

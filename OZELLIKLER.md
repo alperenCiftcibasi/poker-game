@@ -49,6 +49,8 @@ Sadece admin kullanıcıların erişebildiği panel:
 - ✅ **Tüm kullanıcıları listele** (ID, ad, chip, rol, onay durumu).
 - ✅ **Chip ekle / çıkar** (pozitif/negatif miktar; negatife düşürmeye izin vermez).
 - ✅ **Admin yetkisi ver / kaldır** (kendine yapamaz).
+- ✅ **Çip hareketleri** (📜): herkesin ya da tek oyuncunun admin işlemi, gece yenilemesi, ısmarlama ve Sit & Go hareketleri; işlemi yapan admin görünür.
+- ✅ **Yedek indir** (💾): bütün veritabanı tek dosyada (şifre hash'leri dahil, paylaşılmamalı). Geri yükleme: `scripts/restore-backup.js`, yalnız boş veritabanına.
 - ✅ **Şifre sıfırla** (🔑): geçici şifre bir kez gösterilir, oyuncunun açık oturumları kapanır.
 - ✅ **Kullanıcı sil** (kendini silemez).
 - ✅ **Onayla / reddet** (reddedilen kullanıcı silinir).
@@ -146,6 +148,7 @@ Masadaki oyuncular her an ayar değişikliği önerebilir; el sürerken kabul ed
 - ✅ **Günlük çip yenileme** (Türkiye saatiyle 00:00; sunucu uykudaysa uyanınca): çipi 3000'in altındakiler 3000'e tamamlanır, masada oturanlar dahil.
 - ✅ **Lider tablosu** (🏆): en zengin 20 oyuncu; "Bu hafta" sekmesinde pazartesiden beri nakit masalardaki kâr/zarar ve geçen haftanın birincisi.
 - ✅ **Çip ekleme (rebuy)**: otururken kasadan masaya; elin içindeyken istenirse el bitince uygulanır, masa üst sınırını aşamaz.
+- ✅ **Çip hareketleri**: masa dışındaki her değişim kaydedilir, masalardaki kazanç/kayıp aradaki farktan gösterilir (📊 → Çipler).
 - ❌ Rake (komisyon) yok.
 
 ---
@@ -237,7 +240,7 @@ Aşağıdakiler bilinçli birer eksik/gelecek adım; öncelik sana kalmış:
 
 ## 14. Test Kapsamı
 
-- **103 test** (`node --test`), tümü geçiyor.
+- **112 test** (`node --test`), tümü geçiyor.
 - Kapsanan senaryolar: side pot dağıtımı, all-in kırpma, min-raise, heads-up blind pozisyonları, süre dolması (check/fold), beraberlik, küsurat chip, fold ile gizli kart, showdown açılışı, kart sızıntısı engeli, kimlik/disconnect/buy-in, bakiye korunumu, el geçmişi, Sit & Go (eleme, ödül, iade).
 
 ---

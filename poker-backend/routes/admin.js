@@ -1,6 +1,8 @@
 const express = require('express');
 const User = require('../models/User');
 const { adjustBalance } = require('../game/bankroll');
+const { listChipLog, listAllChipLog } = require('../game/chipLog');
+const { createBackup, lastBackupAt } = require('../game/backup');
 const verifyAdmin = require('../middleware/adminMiddleware');
 const { closeSessions } = require('../middleware/session');
 const { setPassword, temporaryPassword } = require('../middleware/credentials');
@@ -64,14 +66,14 @@ router.post('/update-chips', verifyAdmin, async (req, res) => {
         }
 
         // Oyuncu masadaysa kasasına işlenir; el sonu kaydı değişikliği ezmez.
-        const result = await adjustBalance(userId, 'chips', amount);
+        const result = await adjustBalance(userId, 'chips', amount, req.user.username);
         if (!result.success) {
             return res.status(result.notFound ? 404 : 400).json({ message: result.message });
         }
         const user = await User.findByPk(userId, { attributes: ['id', 'username'] });
 
         res.status(200).json({
-            message: `${user.username} kullanıcısının chip'i güncellendi.`,
+            message: `${user.username} kullanıcısının çipi güncellendi.`,
             user: {
                 id: user.id,
                 username: user.username,
@@ -98,7 +100,7 @@ router.post('/update-tournament-chips', verifyAdmin, async (req, res) => {
         }
 
         // Oyuncu masadaysa kasasına işlenir; el sonu kaydı değişikliği ezmez.
-        const result = await adjustBalance(userId, 'tournamentChips', amount);
+        const result = await adjustBalance(userId, 'tournamentChips', amount, req.user.username);
         if (!result.success) {
             return res.status(result.notFound ? 404 : 400).json({ message: result.message });
         }
@@ -222,6 +224,42 @@ router.post('/approve-user', verifyAdmin, async (req, res) => {
         });
     } catch (error) {
         console.error('Kullanıcı Onaylama Hatası:', error);
+        res.status(500).json({ message: 'Sunucu hatası oluştu.' });
+    }
+});
+
+const idFrom = (value) => (Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : null);
+
+// 📜 ÇİP HAREKETLERİ (Sadece Admin): herkesin son hareketleri, ?userId= ile tek oyuncu
+router.get('/chip-log', verifyAdmin, async (req, res) => {
+    try {
+        const userId = idFrom(req.query.userId);
+        const before = idFrom(req.query.before);
+        const currency = req.query.type === 'tournament' ? 'tournamentChips' : 'chips';
+        res.status(200).json(userId ? await listChipLog(userId, currency, before) : await listAllChipLog(before));
+    } catch (error) {
+        console.error('Çip Hareketleri Hatası:', error);
+        res.status(500).json({ message: 'Sunucu hatası oluştu.' });
+    }
+});
+
+// 💾 YEDEK (Sadece Admin): bütün veritabanı, şifre hash'leri dahil
+router.get('/backup', verifyAdmin, async (req, res) => {
+    try {
+        const backup = await createBackup();
+        console.log(`💾 Yedek indirildi: ${req.user.username}`);
+        res.set('Cache-Control', 'no-store').status(200).json(backup);
+    } catch (error) {
+        console.error('Yedek Hatası:', error);
+        res.status(500).json({ message: 'Yedek alınamadı.' });
+    }
+});
+
+router.get('/backup/last', verifyAdmin, async (req, res) => {
+    try {
+        res.status(200).json({ at: await lastBackupAt() });
+    } catch (error) {
+        console.error('Yedek Tarihi Hatası:', error);
         res.status(500).json({ message: 'Sunucu hatası oluştu.' });
     }
 });

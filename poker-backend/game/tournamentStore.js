@@ -6,8 +6,20 @@ const { sequelize } = require('../config/db');
 const User = require('../models/User');
 const Tournament = require('../models/Tournament');
 const TournamentEntry = require('../models/TournamentEntry');
+const ChipLog = require('../models/ChipLog');
 const { activeTables } = require('./tableRegistry');
 const { chipCol, withUserLocks, withRetry, creditHolder } = require('./bankroll');
+
+// Hesaba turnuva parası ekler ve çip hareketi olarak kaydeder.
+async function pay(tournament, userId, amount, kind, transaction) {
+    const currency = tournament.currency;
+    await User.increment(currency, { by: amount, where: { id: userId }, transaction });
+    const user = await User.findByPk(userId, { attributes: [currency], transaction });
+    if (!user) return; // hesap silinmiş
+    await ChipLog.create({
+        userId, currency, kind, amount, balance: user[currency], note: tournament.tableName
+    }, { transaction });
+}
 
 const fail = (message) => ({ success: false, message });
 
@@ -36,6 +48,10 @@ async function startTournament(table) {
                 for (const p of entrants) {
                     await User.update({ [col]: p.bankChips - entryFee }, { where: { id: p.id }, transaction });
                 }
+                await ChipLog.bulkCreate(entrants.map(p => ({
+                    userId: p.id, currency: col, kind: 'entry', amount: -entryFee,
+                    balance: p.bankChips - entryFee, note: tournament.tableName
+                })), { transaction });
                 return tournament;
             });
             entrants.forEach(p => { p.bankChips -= entryFee; });
@@ -63,9 +79,8 @@ function finishTournament({ id, currency, places }) {
                 await TournamentEntry.update({ place: p.place, prize: p.prize },
                     { where: { tournamentId: id, userId: p.id }, transaction });
             }
-            for (const p of paid) {
-                await User.increment(currency, { by: p.prize, where: { id: p.id }, transaction });
-            }
+            const tournament = await Tournament.findByPk(id, { transaction });
+            for (const p of paid) await pay(tournament, p.id, p.prize, 'prize', transaction);
             return true;
         }));
         if (done) paid.forEach(p => creditHolder(p.id, currency, p.prize));
@@ -79,9 +94,8 @@ async function refundLocked(id) {
     const done = await withRetry(() => sequelize.transaction(async (transaction) => {
         const [changed] = await Tournament.update({ status: 'cancelled' }, { where: { id, status: 'running' }, transaction });
         if (!changed) return false;
-        for (const e of entries) {
-            await User.increment(e.currency, { by: e.entryFee, where: { id: e.userId }, transaction });
-        }
+        const tournament = await Tournament.findByPk(id, { transaction });
+        for (const e of entries) await pay(tournament, e.userId, e.entryFee, 'refund', transaction);
         return true;
     }));
     if (done) entries.forEach(e => creditHolder(e.userId, e.currency, e.entryFee));

@@ -3,6 +3,7 @@ const verifyToken = require('../middleware/authMiddleware');
 const { getStats, listHands, getWeeklyLeaderboard } = require('../game/handHistory');
 const { getTournamentStats } = require('../game/tournamentStore');
 const { listBadges } = require('../game/badges');
+const { listChipLog } = require('../game/chipLog');
 
 const router = express.Router();
 
@@ -30,6 +31,18 @@ router.get('/hands', verifyToken, async (req, res) => {
         ));
     } catch (error) {
         console.error('El Geçmişi Hatası:', error);
+        res.status(500).json({ message: 'Sunucu hatası oluştu.' });
+    }
+});
+
+// 📜 Çip hareketlerim (?before=<kayıt id> ile sonraki sayfa)
+router.get('/chips', verifyToken, async (req, res) => {
+    try {
+        const before = Number(req.query.before);
+        const currency = req.query.type === 'tournament' ? 'tournamentChips' : 'chips';
+        res.status(200).json(await listChipLog(req.user.id, currency, Number.isSafeInteger(before) && before > 0 ? before : null));
+    } catch (error) {
+        console.error('Çip Hareketleri Hatası:', error);
         res.status(500).json({ message: 'Sunucu hatası oluştu.' });
     }
 });
